@@ -51,22 +51,42 @@ if os.path.exists(_env_path):
                 _k, _, _v = _line.partition('=')
                 os.environ.setdefault(_k.strip(), _v.strip())
 
-# ── Config laden (config.json) ───────────────────────────────────────────────
+# ── Config laden (config.json oder --config <datei>) ─────────────────────────
 import json as _json
-_cfg_path = os.path.join(_BASE, 'config.json')
+_cfg_name = 'config.json'
+for _i, _arg in enumerate(sys.argv[1:], 1):
+    if _arg in ('--config', '-c') and _i < len(sys.argv):
+        _cfg_name = sys.argv[_i + 1]
+        break
+    if _arg.startswith('--config='):
+        _cfg_name = _arg.split('=', 1)[1]
+        break
+_cfg_path = os.path.join(_BASE, _cfg_name)
 _cfg_defaults = {
     "ib_host": "127.0.0.1", "ib_port": 4001, "ib_account": "U25827024",
     "min_vola": 0.28, "abstand_y": 0.10, "min_credit": 70,
     "min_risk_reward": 0.20, "max_delta": 0.28, "max_positions": 8,
     "max_per_sector": 2, "scan_intervall": 60, "auto_trade": True,
-    "take_profit_pct": 0.50, "stop_loss_mult": 2.0, "dte_exit": 21,
+    "take_profit_pct": 0.50, "stop_loss_mult": 2.0, "dte_exit": 21, "entry_threshold": 0.60,
     "min_available_funds": 2000,
     "max_daily_loss": 500,          # Kill-Switch: max Tagesverlust in $ (0 = disabled)
     "max_weekly_loss": 0,           # Kill-Switch: max Wochenverlust in $ (0 = disabled)
     "max_risk_per_trade_pct": 0.02, # max 2 % NetLiq-Risiko pro Trade
     "max_total_risk_pct": 0.15,     # max 15 % NetLiq-Risiko gesamt offen
     "earnings_buffer_days": 14,     # kein Trade wenn Earnings < X Tage entfernt oder vor Expiry
-    "live_market_data": False,      # True = Echtzeit-Daten auch für Paper-Konten (wenn Abo vorhanden)
+    "trend_filter": True,           # kein Bull Put unter fallender Aktie nahe 52W-Tief
+    "trend_sma_days": 50,           # SMA-Fenster für die Trendrichtung
+    "trend_low_buffer_pct": 0.05,   # "nahe Tief" = innerhalb dieser Spanne über dem 52W-Tief
+    # ── IV-Bezug (US-Optionsdaten-Abo aktiv) ──────────────────────────────────
+    "iv_source": "auto",            # 'ib' = nur IB | 'auto' = IB zuerst, yfinance-Fallback | 'yfinance' = nur yfinance
+    "stock_md_type": 4,             # Markt-Daten-Typ Aktien-Stream: 4=Delayed-Frozen (liefert bei dir 48/48 Kurse + IV via Tick 106)
+    "ib_mktdata_min_gap_ms": 120,   # Pacing: Mindestabstand zwischen IB-Marktdaten-Anfragen (ms) gegen "zu viele Anfragen"
+    "iv_max_concurrent": 3,         # gleichzeitige Options-IV-Abfragen pro Scan-Zyklus
+    # ── IB Flex Web Service ────────────────────────────────────────────────────
+    "flex_enabled":     False,      # True = Flex-Reconcile aktiv
+    "flex_token":       "",         # Flex Web Service Token (aus clientam.com)
+    "flex_query_id":    "1546424",  # Flex Query ID
+    "flex_refresh_sec": 600,        # Wie oft im Hauptloop nachfragen (Sekunden)
 }
 if os.path.exists(_cfg_path):
     try:
@@ -111,46 +131,42 @@ from ib_insync import *
 
 # --- STRATEGIE-VARIABLEN ---
 WATCHLIST        = [
-    # Mega-Cap Tech (10)
-    'AAPL', 'MSFT', 'NVDA', 'GOOGL', 'AMZN', 'META', 'CSCO', 'IBM', 'DELL', 'AMAT',
-    # Halbleiter (12)
-    'AMD', 'AVGO', 'QCOM', 'MU', 'TSM', 'INTC', 'TXN', 'LRCX', 'KLAC', 'MRVL', 'ON', 'ARM',
-    # Software & Cloud (12)
-    'CRM', 'ORCL', 'NOW', 'ADBE', 'PLTR', 'WDAY', 'SNOW', 'PANW', 'CRWD', 'FTNT', 'DDOG', 'APP',
-    # Consumer Tech / EV (8)
-    'TSLA', 'NFLX', 'UBER', 'SHOP', 'LYFT', 'PINS', 'DASH', 'RBLX',
-    # Fintech & Krypto (6)
-    'COIN', 'PYPL', 'V', 'MA', 'AFRM', 'SOFI',
-    # Banken & Finanzen (11)
-    'JPM', 'GS', 'MS', 'BAC', 'WFC', 'C', 'AXP', 'SCHW', 'BLK', 'BX', 'USB',
-    # Pharma / Healthcare (13)
-    'LLY', 'JNJ', 'UNH', 'ABBV', 'PFE', 'MRK', 'BMY', 'AMGN', 'MDT', 'ABT', 'CVS', 'GILD', 'VRTX',
-    # Energie (8)
-    'XOM', 'CVX', 'COP', 'EOG', 'SLB', 'OXY', 'MPC', 'VLO',
-    # Retail & Consumer (11)
-    'WMT', 'COST', 'TGT', 'HD', 'LOW', 'NKE', 'SBUX', 'MCD', 'CMG', 'DG', 'LULU',
-    # Industrie & Aerospace (10)
-    'CAT', 'DE', 'HON', 'GE', 'LMT', 'RTX', 'BA', 'NOC', 'EMR', 'MMM',
-    # Telecom (3)
-    'T', 'VZ', 'TMUS',
-    # Versorger & REITs (4)
-    'NEE', 'AMT', 'PLD', 'DUK',
-    # Rohstoffe & Materialien (4)
-    'LIN', 'NEM', 'FCX', 'AA',
-    # Food & Beverages (4)
-    'KO', 'PEP', 'PM', 'MO',
-    # Travel & Leisure (3)
-    'ABNB', 'BKNG', 'MAR',
-]  # gesamt: 120
-MIN_VOLA         = float(_cfg.get('min_vola', 0.28))   # Hard-Floor IV (PDF: >28%)
+    # Mega-Cap Tech (6) — META/CSCO/IBM/DELL gestrichen (kein Delayed-Datenstrom)
+    'AAPL', 'MSFT', 'NVDA', 'GOOGL', 'AMZN', 'AMAT',
+    # Halbleiter (7)
+    'AMD', 'AVGO', 'QCOM', 'MU', 'LRCX', 'KLAC', 'MRVL',
+    # Software & Cloud (8)
+    'CRM', 'ORCL', 'NOW', 'ADBE', 'PLTR', 'PANW', 'CRWD', 'FTNT',
+    # Consumer Tech / EV (4)
+    'TSLA', 'NFLX', 'UBER', 'SHOP',
+    # Fintech & Krypto (4)
+    'COIN', 'PYPL', 'V', 'MA',
+    # Banken & Finanzen (4)
+    'JPM', 'GS', 'MS', 'BAC',
+    # Pharma / Healthcare (5)
+    'LLY', 'UNH', 'ABBV', 'AMGN', 'VRTX',
+    # Energie (4)
+    'XOM', 'CVX', 'COP', 'OXY',
+    # Retail & Consumer (4)
+    'WMT', 'COST', 'HD', 'CMG',
+    # Industrie (2) — LMT/RTX/BA/GE gestrichen (kein Delayed-Datenstrom)
+    'CAT', 'DE',
+]  # gesamt: 48
+MIN_VOLA         = float(_cfg.get('min_vola', 0.28))   # Hard-Floor IV — Modus 'absolute'
 MIN_VOLA_SOFT    = 0.35    # Score-Penalty Zone: IV 28–35 % → -0.10
 IV_SOFT_PENALTY  = 0.10
 MIN_IV_SPIKE     = 0.05
+# IV-Gate-Modus: 'rank' = IV relativ zur 52-Wochen-Vol-Historie (Backtest: PF 1.37→1.71)
+#                'absolute' = alter fixer Floor MIN_VOLA
+# Bei 'rank' ohne verfügbare Historie greift automatisch der absolute Floor (Fallback).
+IV_GATE_MODE     = str(_cfg.get('iv_gate_mode', 'rank')).lower()
+IV_RANK_MIN      = float(_cfg.get('iv_rank_min', 0.50))       # Mindest-Perzentil (0.50 = Median)
+IV_RANK_ABS_MIN  = float(_cfg.get('iv_rank_abs_min', 0.15))   # absolute Untergrenze
 ABSTAND_Y        = float(_cfg['abstand_y'])
 SPREAD_MAX_PCT   = 0.025
 SPREAD_MIN       = 5
-MIN_CREDIT_PERCENT = 0.18   # 18 % der Spread-Breite als Mindest-Credit (relativ)
-MIN_CREDIT_ABS     = float(_cfg.get('min_credit_abs', 80))  # Absolutes Minimum pro Kontrakt (PDF: $80)
+MIN_CREDIT_PERCENT = float(_cfg.get('min_credit_pct', 0.18))  # % der Spread-Breite als Mindest-Credit
+MIN_CREDIT_ABS     = float(_cfg.get('min_credit', _cfg.get('min_credit_abs', 80)))  # Absolutes Minimum pro Kontrakt
 MIN_RISK_REWARD  = float(_cfg['min_risk_reward'])
 MAX_DELTA        = float(_cfg['max_delta'])
 MIN_PROBABILITY  = 0.72
@@ -159,7 +175,7 @@ MAX_LOSS_PROB    = 0.22    # Hard-Block: P(MaxVerlust) > 22% → Totalverlustris
 MIN_EV_RATIO     = 0.005   # Hard-Block: EV < 0.5% des Credits → statistisch kein Vorteil
 
 # Decision Engine — Ranking-System: Score entscheidet, kein Hard-Filter-Stack
-ENTRY_THRESHOLD  = 0.60    # Score ≥ 0.60: Trade-Kandidat
+ENTRY_THRESHOLD  = float(_cfg.get('entry_threshold', 0.60))
 WATCH_THRESHOLD  = 0.50    # Score 0.50–0.60: Watch (war 0.62)
 MAX_TRADES_PER_DAY = int(_cfg.get('max_trades_per_day', 10))  # Daily Budget
 RATIO_TOLERANCE  = 0.20
@@ -173,12 +189,11 @@ AUTO_TRADE       = bool(_cfg['auto_trade'])
 # Confidence-Score je nach Preis-Datenquelle
 PRICE_CONFIDENCE: dict[str, float] = {
     'REAL_BID_ASK': 1.0,   # Live NBBO — breitester Markt
-    'MIDPRICE':     0.9,   # Mid-Point aus echten Bid+Ask (Demo)
+    'MIDPRICE':     0.9,   # Mid-Point aus echten Bid+Ask
     'LAST_PRICE':   0.7,   # Greeks / letzter Handelspreis
     'BS_ESTIMATE':  0.4,   # Black-Scholes / yfinance-Schätzung
 }
-MIN_CONFIDENCE_LIVE  = 0.9   # Live: mindestens echtes Bid/Ask erforderlich
-MIN_CONFIDENCE_PAPER = 0.3   # Demo: BS erlaubt, aber IV>25% und Kurs valid
+MIN_CONFIDENCE_LIVE = 0.9   # Mindestens echtes Bid/Ask erforderlich
 
 # Kill-Switch
 MAX_DAILY_LOSS         = float(_cfg.get('max_daily_loss', 500))    # 0 = disabled
@@ -211,6 +226,7 @@ MAX_BID_ASK_SPREAD = float(_cfg.get('max_bid_ask_spread', 0.12))  # 12 % des Mid
 # Slippage-Modell: erwarteter Fill als Anteil des theoretischen Credits
 SLIPPAGE_FACTOR: dict[str, float] = {
     'IB (Combo)':                0.92,
+    'IB (Net-Bid)':              0.90,
     'IB (Bid)':                  0.88,
     'yfinance (Bid)':            0.82,
     'Black-Scholes (geschätzt)': 0.65,
@@ -312,6 +328,31 @@ DTE_EXIT              = int(_cfg['dte_exit'])
 BUFFER_MIN_PCT        = 0.05
 # -----------------------
 
+def _reload_cfg():
+    """Lädt config.json neu — aktualisiert Exit-/Trade-Parameter ohne Bot-Neustart."""
+    global TAKE_PROFIT_PCT, STOP_LOSS_MULT, BREAKEVEN_TRIGGER_PCT, DTE_EXIT
+    global AUTO_TRADE, MAX_POSITIONS, MAX_PER_SECTOR, SCAN_INTERVALL
+    global MIN_CREDIT_ABS, MIN_CREDIT_PERCENT, MIN_RISK_REWARD, MAX_DELTA
+    try:
+        if not os.path.exists(_cfg_path):
+            return
+        import json as _json2
+        with open(_cfg_path) as _f:
+            updated = {**_cfg_defaults, **_json2.load(_f)}
+        TAKE_PROFIT_PCT       = float(updated['take_profit_pct'])
+        STOP_LOSS_MULT        = float(updated['stop_loss_mult'])
+        DTE_EXIT              = int(updated['dte_exit'])
+        AUTO_TRADE            = bool(updated['auto_trade'])
+        MAX_POSITIONS         = int(updated['max_positions'])
+        MAX_PER_SECTOR        = int(updated['max_per_sector'])
+        SCAN_INTERVALL        = int(updated['scan_intervall'])
+        MIN_CREDIT_ABS        = float(updated.get('min_credit', updated.get('min_credit_abs', 80)))
+        MIN_CREDIT_PERCENT    = float(updated.get('min_credit_pct', 0.18))
+        MIN_RISK_REWARD       = float(updated['min_risk_reward'])
+        MAX_DELTA             = float(updated['max_delta'])
+    except Exception:
+        pass   # Bei Fehler alte Werte behalten
+
 # Schlüsselwörter für Gewinnwarnung in News-Headlines
 WARNING_KEYWORDS = [
     'profit warning', 'earnings warning', 'guidance cut', 'lowers guidance',
@@ -330,33 +371,154 @@ def _now_et() -> datetime:
         edt = timezone(timedelta(hours=-4))
         return datetime.now(edt)
 
+_EXIT_RETRY_BACKOFF = [15, 30, 60, 120, 300]  # Sekunden: 15s → 30s → 1min → 2min → 5min
+
+class _IBOrderQueue:
+    """Globale serielle Pipeline für alle IB Order-Mutations (cancel + place).
+
+    Alle cancelOrder- und placeOrder-Calls laufen durch diese einzige Lane:
+    - verhindert Race Conditions zwischen parallelen Symbol-Exits
+    - garantiert 250ms IB-Pacing zwischen Calls
+    - macht das Execution-Verhalten deterministisch
+
+    Read-only Queries (reqAllOpenOrders, reqPositions) laufen direkt — kein Queue.
+    """
+    _IB_PACING = 0.25  # Mindestabstand zwischen IB Order-Mutations
+
+    def __init__(self):
+        self._q: asyncio.Queue = asyncio.Queue()
+        self._task: asyncio.Task | None = None
+
+    def start(self) -> None:
+        self._task = asyncio.ensure_future(self._worker())
+
+    async def cancel(self, ib, oid: int) -> None:
+        await self._submit(ib.client.cancelOrder, oid, '')
+
+    async def place(self, ib, contract, order):
+        return await self._submit(ib.placeOrder, contract, order)
+
+    async def _submit(self, fn, *args):
+        loop = asyncio.get_event_loop()
+        fut  = loop.create_future()
+        await self._q.put((fn, args, fut))
+        return await fut
+
+    async def _worker(self):
+        while True:
+            fn, args, fut = await self._q.get()
+            try:
+                await asyncio.sleep(self._IB_PACING)
+                result = fn(*args)
+                if asyncio.iscoroutine(result):
+                    result = await result
+                fut.set_result(result)
+            except Exception as exc:
+                if not fut.done():
+                    fut.set_exception(exc)
+            finally:
+                self._q.task_done()
+
+_ibq: _IBOrderQueue | None = None  # wird in run_bot() initialisiert
+_ib_ref = None                     # aktive IB-Verbindung für async Callbacks
+
+async def _ib_cancel_paced(ib, oid: int) -> None:
+    """Compat-Wrapper: leitet an _ibq weiter falls verfügbar, sonst direkter Call."""
+    if _ibq is not None:
+        await _ibq.cancel(ib, oid)
+    else:
+        ib.client.cancelOrder(oid, '')
+
+def _exit_retry_delay(info: dict) -> int:
+    """Exponentieller Backoff für Exit-Retries. Gibt Wartezeit in Sekunden zurück."""
+    count = info.get('retry_count', 0)
+    delay = _EXIT_RETRY_BACKOFF[min(count, len(_EXIT_RETRY_BACKOFF) - 1)]
+    info['retry_count'] = count + 1
+    return delay
+
+async def _wait_tickers(tickers, timeout: float = 5.0, interval: float = 0.4) -> bool:
+    """Pollt bis alle Ticker einen Bid ODER Ask (>0) liefern — statt fixer sleep(5).
+    Spart pro Marktdaten-Abfrage typischerweise 3-4s; Timeout bleibt die Obergrenze."""
+    def _ready(t):
+        return bool((t.bid and t.bid > 0) or (t.ask and t.ask > 0))
+    waited = 0.0
+    while waited < timeout:
+        if all(_ready(t) for t in tickers):
+            await asyncio.sleep(interval)   # 1 Tick Puffer: beide Seiten (Bid+Ask) ankommen lassen
+            return True
+        await asyncio.sleep(interval)
+        waited += interval
+    return False
+
+# NYSE-Feiertage (ganztägig geschlossen) — jährlich pflegen!
+# Quelle: nyse.com/markets/hours-calendars
+_NYSE_HOLIDAYS = {
+    # 2026
+    '2026-01-01', '2026-01-19', '2026-02-16', '2026-04-03', '2026-05-25',
+    '2026-06-19', '2026-07-03', '2026-09-07', '2026-11-26', '2026-12-25',
+    # 2027
+    '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31',
+    '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24',
+}
+# Verkürzte Handelstage (Schluss 13:00 ET statt 16:00)
+_NYSE_EARLY_CLOSE = {'2026-11-27', '2026-12-24', '2027-11-26'}
+
 def is_market_open() -> bool:
-    """NYSE offen: Mo–Fr 09:30–16:00 ET (15:30–22:00 MEZ/15:30–22:00 MESZ).
-    test_mode: true in config.json überspringt diese Prüfung komplett."""
-    if _cfg.get('test_mode', False):
-        return True
+    """NYSE offen: Mo–Fr 09:30–16:00 ET, ohne Feiertage; Early-Close-Tage bis 13:00 ET."""
     now_et = _now_et()
     if now_et.weekday() >= 5:
         return False
+    today = now_et.strftime('%Y-%m-%d')
+    if today in _NYSE_HOLIDAYS:
+        return False
+    close_hour = 13 if today in _NYSE_EARLY_CLOSE else 16
     open_t  = now_et.replace(hour=9,  minute=30, second=0, microsecond=0)
-    close_t = now_et.replace(hour=16, minute=0,  second=0, microsecond=0)
+    close_t = now_et.replace(hour=close_hour, minute=0, second=0, microsecond=0)
     return open_t <= now_et < close_t
 
 def seconds_until_market_open() -> tuple:
-    """Gibt (Sekunden, nächste Öffnungszeit ET) bis zur nächsten NYSE-Öffnung zurück."""
+    """Nächste NYSE-Öffnungszeit — datetime wird neu konstruiert statt per .replace()
+    um Timezone-Fold-Probleme auf Windows/ZoneInfo zu vermeiden."""
     now_et = _now_et()
-    days_ahead = 0
-    while True:
-        check = (now_et + timedelta(days=days_ahead)).replace(
-            hour=9, minute=30, second=0, microsecond=0)
-        if check.weekday() < 5 and check > now_et:
-            break
-        days_ahead += 1
-    secs = max(60, int((check - now_et).total_seconds()))
-    return secs, check
+    tz     = now_et.tzinfo
+    for delta in range(15):   # max 14 Tage vorausschauen (Feiertags-Cluster um Weihnachten)
+        d    = (now_et + timedelta(days=delta)).date()
+        cand = datetime(d.year, d.month, d.day, 9, 30, 0, tzinfo=tz)
+        if cand.weekday() >= 5:   # Wochenende überspringen
+            continue
+        if cand.strftime('%Y-%m-%d') in _NYSE_HOLIDAYS:   # Feiertage überspringen
+            continue
+        secs = int((cand - now_et).total_seconds())
+        if secs > 0:
+            return max(30, secs), cand
+    fallback = now_et + timedelta(days=3)
+    return 259200, fallback
 
 # Speichert IV vom letzten Scan pro Symbol — für Spike-Erkennung
 _iv_memory: dict = {}
+# Letzter IBKR-Fehlercode pro Order-ID (reqId == orderId bei Order-Fehlern).
+# Strukturelle Fehler → Retry sinnlos, dieselbe Order würde identisch abgelehnt:
+# 201=riskless/guaranteed-loss, 110=Tick-Size, 203=Security nicht erlaubt,
+# 461/463=ungültige Order-Attribute, 478=Combo-Leg-Fehler
+_order_error_codes: dict = {}
+_ghost_strikes:     dict = {}   # Symbol → aufeinanderfolgende Leer-Treffer im Ghost-Check
+_FATAL_ORDER_ERRORS = {201, 110, 203, 461, 463, 478}
+
+def _fatal_err_of(trade, order_id):
+    """Ermittelt einen strukturellen Fehlercode (z.B. 201) robust: erst aus dem
+    _order_error_codes-Dict, sonst direkt aus trade.log. Das verhindert fälschliche
+    Retries, wenn der Cancelled-Status-Event VOR dem Error-Event eintrifft (Race)."""
+    _e = _order_error_codes.pop(order_id, None)
+    if _e in _FATAL_ORDER_ERRORS:
+        return _e
+    try:
+        for _entry in getattr(trade, 'log', []):
+            _ec = getattr(_entry, 'errorCode', None)
+            if _ec in _FATAL_ORDER_ERRORS:
+                return _ec
+    except Exception:
+        pass
+    return _e
 # Speichert aktive Bot-Trades für Exit-Monitoring
 _bot_trades: dict = {}
 # IB-validierte Strikes und Expiries pro Symbol (einmalig beim Start geladen)
@@ -364,6 +526,47 @@ _strike_map: dict = {}
 # IV-Cache: {symbol: (iv, timestamp)} — verhindert yfinance-Spam bei jedem Scan-Zyklus
 _iv_cache: dict = {}
 _IV_CACHE_TTL = 300  # Sekunden (5 Minuten)
+_iv_use_delayed: bool = False  # True wenn Type 1 kein IV liefert → automatisch Type 3
+_iv_yf_only:     bool = False  # True wenn IB Type1+3 dauerhaft kein IV → yfinance direkt
+_iv_yf_hits:     int  = 0     # Wie oft yfinance als IV-Quelle genutzt wurde (kumulativ)
+
+# IV-Quelle: 'ib' (nur IB) | 'auto' (IB zuerst, yfinance-Fallback) | 'yfinance' (nur yfinance).
+# Mit aktivem US-Optionsdaten-Abo ist 'auto' (Default) bzw. 'ib' korrekt — yfinance wird
+# NICHT mehr dauerhaft eingerastet (das alte _iv_yf_only-Latching ist deaktiviert).
+_IV_SOURCE = str(_cfg.get('iv_source', 'auto')).lower()
+if _IV_SOURCE not in ('ib', 'auto', 'yfinance'):
+    _IV_SOURCE = 'auto'
+_iv_yf_only = (_IV_SOURCE == 'yfinance')   # nur noch durch Config gesetzt, nicht durch Laufzeit-Latch
+
+# ── Globaler Pacing-Limiter für IB-Marktdaten-Anfragen ───────────────────────
+# IBKR begrenzt die Nachrichten-/Ticker-Rate. Wird sie überschritten, kommt
+# "Max rate of messages exceeded" bzw. der vom Nutzer beobachtete "zu viele Anfragen"-Fehler,
+# woraufhin IB kein IV liefert. Dieser Limiter erzwingt einen Mindestabstand zwischen JEDER
+# reqMktData/qualify/cancel im IV-Pfad und macht den IB-IV-Bezug damit pacing-sicher.
+_IB_MD_MIN_GAP   = max(0.0, float(_cfg.get('ib_mktdata_min_gap_ms', 120)) / 1000.0)
+_ib_md_lock: "asyncio.Lock | None" = None
+_ib_md_last_ts: float = 0.0
+
+async def _ib_md_pace():
+    """Blockiert kooperativ, bis seit der letzten IB-Marktdaten-Anfrage >= _IB_MD_MIN_GAP s vergingen."""
+    global _ib_md_lock, _ib_md_last_ts
+    if _IB_MD_MIN_GAP <= 0:
+        return
+    if _ib_md_lock is None:
+        _ib_md_lock = asyncio.Lock()
+    import time as _t
+    async with _ib_md_lock:
+        wait = _IB_MD_MIN_GAP - (_t.monotonic() - _ib_md_last_ts)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _ib_md_last_ts = _t.monotonic()
+
+def _iv_valid(v) -> bool:
+    """True wenn v eine plausible IV ist (>0, keine NaN)."""
+    try:
+        return v is not None and v > 0 and not math.isnan(float(v))
+    except Exception:
+        return False
 
 # yfinance Rate-Limit Cooldown — wenn gesperrt, 10 Min direkt zu IB springen
 _yf_blocked_until: float = 0.0
@@ -380,10 +583,7 @@ def _sym_lock(symbol: str) -> asyncio.Lock:
     """Gibt einen asyncio.Lock pro Symbol zurück — immer nur EIN Order-Vorgang gleichzeitig."""
     return _contract_locks.setdefault(symbol, asyncio.Lock())
 
-# Demo/Live-Modus — wird beim Start via Kontonummer gesetzt
-IS_DEMO_MODE:   bool = False
-USE_LIVE_DATA:  bool = False   # True wenn live_market_data:true oder echtes Live-Konto
-ACCOUNT_ID:     str  = ''
+ACCOUNT_ID: str = ''
 
 # Kill-Switch: True wenn Tages-/Wochenverlust-Limit überschritten
 _kill_switch_active: bool  = False
@@ -399,7 +599,9 @@ _vix_regime: str   = 'unknown'
 _STATE_FILE          = os.path.join(_BASE, '.bot_state.json')
 _HISTORY_FILE        = os.path.join(_BASE, 'trade_history.json')
 _POSITIONS_FILE      = os.path.join(_BASE, 'positions.json')
+_CLOSE_CMD_FILE      = os.path.join(_BASE, 'close_commands.json')
 _SHADOW_FILE         = os.path.join(_BASE, 'shadow_trades.jsonl')
+_FUNNEL_LOG_FILE     = os.path.join(_BASE, 'funnel_log.jsonl')
 _RECOMMENDATIONS_FILE = os.path.join(_BASE, 'recommendations.json')
 
 def _write_positions_file():
@@ -415,6 +617,8 @@ def _write_positions_file():
             except Exception:
                 dte = 0
             entry = info.get('entry_per_share', 0.0)
+            _tp = info.get('tp_price') or (round(entry * (1 - TAKE_PROFIT_PCT), 2) if entry > 0 else 0)
+            _sl = info.get('sl_price') or (round(entry * STOP_LOSS_MULT, 2)        if entry > 0 else 0)
             positions.append({
                 'symbol':          sym,
                 'expiry':          info.get('expiry_yf', ''),
@@ -422,10 +626,12 @@ def _write_positions_file():
                 'short_strike':    info.get('short_strike', 0),
                 'long_strike':     info.get('long_strike', 0),
                 'entry_per_share': round(entry, 2),
-                'tp_target':       round(entry * 0.5, 2),
+                'tp_target':       _tp,
+                'sl_target':       _sl,
+                'close_reason':    info.get('close_reason', ''),
                 'status':          info.get('status', 'open'),
                 'opened_at':       info.get('opened_at', ''),
-                'unrealized_pnl':  info.get('unrealized_pnl'),  # None wenn noch nicht berechnet
+                'unrealized_pnl':  info.get('unrealized_pnl'),
             })
         with open(_POSITIONS_FILE, 'w') as f:
             json.dump({
@@ -537,23 +743,283 @@ def _append_history(symbol: str, info: dict, exit_per_share: float = 0.0):
         if os.path.exists(_HISTORY_FILE):
             with open(_HISTORY_FILE) as f:
                 history = json.load(f)
-        entry = info.get('entry_per_share', 0.0)
-        pnl   = round((entry - exit_per_share) * 100, 2)
+        entry = info.get('entry_per_share', 0.0) or 0.0
+        # Kein fabrizierter Verlust: ist der Einstiegs-Credit unbekannt (0), würde
+        # (0 - exit) JEDEN Trade fälschlich als Totalverlust zeigen (→ Win 0 %).
+        # Stattdessen P&L offen lassen und markieren — der Broker-Reconcile füllt ihn
+        # später aus den echten Ausführungen nach.
+        if entry > 0.01:
+            pnl = round((entry - exit_per_share) * 100, 2)
+            entry_unknown = False
+        else:
+            pnl = None
+            entry_unknown = True
         history.append({
             'symbol':          symbol,
             'expiry':          info.get('expiry_yf', ''),
             'short_strike':    info.get('short_strike', 0),
             'long_strike':     info.get('long_strike', 0),
-            'entry_per_share': round(entry, 2),
+            'entry_per_share': round(entry, 2) if entry > 0.01 else None,
             'exit_per_share':  round(exit_per_share, 2),
             'pnl':             pnl,
+            'entry_unknown':   entry_unknown,
+            'inverted':        bool(info.get('inverted', False)),
             'status':          info.get('status', 'done'),
+            'close_reason':    info.get('close_reason', ''),
             'closed_at':       datetime.now().strftime('%Y-%m-%d %H:%M'),
         })
         with open(_HISTORY_FILE, 'w') as f:
             json.dump(history, f, indent=2)
     except Exception:
         pass
+
+async def reconcile_with_broker(ib, lookback_days: int = 7):
+    """Gleicht die Bot-History gegen die ECHTEN Broker-Ausführungen ab.
+
+    Trägt Trades nach, die der Live-Fill-Handler verpasst hat (z. B. weil das Symbol
+    nach einem Neustart nicht mehr in _bot_trades stand), und korrigiert Einträge mit
+    unbekanntem Einstiegspreis. Best-Effort: crasht nie, blockiert den Start nicht.
+
+    Logik bewusst simpel und broker-deckungsgleich: pro (Symbol, Expiry) wird der
+    realisierte Netto-Cashflow aller Put-Legs summiert (verkauft = Geld rein, gekauft =
+    Geld raus). Ist der Kontraktsaldo 0 (Position geschlossen) und fehlt der Trade in
+    der History, wird er mit genau diesem Netto-P&L nachgetragen — dieselbe Zahl, die
+    auch in der CapTrader-Umsatzübersicht steht.
+    """
+    try:
+        _ef = ExecutionFilter()
+        try:
+            _ef.time = (datetime.now() - timedelta(days=lookback_days)).strftime('%Y%m%d-%H:%M:%S')
+        except Exception:
+            pass
+        fills = await ib.reqExecutionsAsync(_ef)
+        if not fills:
+            return
+
+        groups: dict = {}
+        for f in (fills or []):
+            c  = f.contract
+            ex = f.execution
+            if c.secType != 'OPT' or c.right not in ('P', 'PUT'):
+                continue
+            price  = ex.avgPrice or ex.price or 0.0
+            shares = ex.shares or 0
+            if price <= 0 or shares <= 0:
+                continue
+            exp = (c.lastTradeDateOrContractMonth or '')[:8]
+            key = (c.symbol, exp)
+            g = groups.setdefault(key, {'cash': 0.0, 'qty': 0, 'strikes': set(), 'last': ''})
+            # SLD = verkauft → Geld rein (+), Kontraktsaldo runter (-)
+            g['cash'] += (price * shares * 100) * (1 if ex.side == 'SLD' else -1)
+            g['qty']  += shares * (-1 if ex.side == 'SLD' else 1)
+            g['strikes'].add(c.strike)
+            _t = str(ex.time or '')
+            if _t > g['last']:
+                g['last'] = _t
+
+        history = []
+        if os.path.exists(_HISTORY_FILE):
+            try:
+                with open(_HISTORY_FILE) as _hf:
+                    history = json.load(_hf)
+            except Exception:
+                history = []
+
+        def _norm_exp(v):
+            return str(v or '').replace('-', '')[:8]
+        existing = {(h.get('symbol'), _norm_exp(h.get('expiry'))) for h in history}
+
+        added = 0
+        corrected = 0
+        for (sym, exp), g in groups.items():
+            if abs(g['qty']) > 0:
+                continue   # noch offen → nicht abgleichen
+            net_pnl = round(g['cash'], 2)
+            exp_fmt = f"{exp[:4]}-{exp[4:6]}-{exp[6:8]}" if len(exp) == 8 else exp
+            strikes = sorted(g['strikes'])
+            if (sym, exp) in existing:
+                for h in history:
+                    if h.get('symbol') == sym and _norm_exp(h.get('expiry')) == exp \
+                       and (h.get('entry_unknown') or h.get('pnl') is None):
+                        h['pnl']           = net_pnl
+                        h['entry_unknown'] = False
+                        h['reconciled']    = True
+                        corrected += 1
+                continue
+            history.append({
+                'symbol':          sym,
+                'expiry':          exp_fmt,
+                'short_strike':    strikes[-1] if strikes else 0,
+                'long_strike':     strikes[0]  if strikes else 0,
+                'entry_per_share': None,
+                'exit_per_share':  None,
+                'pnl':             net_pnl,
+                'entry_unknown':   False,
+                'status':          'reconciled',
+                'close_reason':    'broker_reconcile',
+                'closed_at':       datetime.now().strftime('%Y-%m-%d %H:%M'),
+                'reconciled':      True,
+            })
+            added += 1
+
+        if added or corrected:
+            with open(_HISTORY_FILE, 'w') as _hf:
+                json.dump(history, _hf, indent=2)
+            log(f"  🔄 Broker-Reconcile: {added} Trade(s) nachgetragen, "
+                f"{corrected} mit echtem P&L korrigiert (aus IB-Ausführungen)")
+    except Exception as _e:
+        log(f"  ⚠️  Broker-Reconcile fehlgeschlagen: {_e}")
+
+
+# ── IB Flex Web Service: volle Trade-Historie direkt von IB ──────────────────
+FLEX_ENABLED     = bool(_cfg.get('flex_enabled', False))
+FLEX_TOKEN       = str(_cfg.get('flex_token', '')).strip()
+FLEX_QUERY_ID    = str(_cfg.get('flex_query_id', '')).strip()
+FLEX_REFRESH_SEC = int(_cfg.get('flex_refresh_sec', 600))
+_FLEX_BASE       = 'https://gdcdyn.interactivebrokers.com/Universal/servlet/FlexStatementService'
+_flex_state      = {'last': 0.0}
+
+def _flex_http_get(url: str) -> str:
+    import urllib.request
+    req = urllib.request.Request(url, headers={'User-Agent': 'bot-flex/1.0'})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read().decode('utf-8', 'replace')
+
+async def fetch_flex_closed_spreads():
+    import asyncio as _aio
+    import xml.etree.ElementTree as _ET
+    if not (FLEX_ENABLED and FLEX_TOKEN and FLEX_QUERY_ID):
+        return []
+    try:
+        send_url = f"{_FLEX_BASE}.SendRequest?t={FLEX_TOKEN}&q={FLEX_QUERY_ID}&v=3"
+        txt = await _aio.to_thread(_flex_http_get, send_url)
+        root = _ET.fromstring(txt)
+        if (root.findtext('Status') or '').strip() != 'Success':
+            log(f"  ⚠️  Flex SendRequest: {root.findtext('Status')} "
+                f"{root.findtext('ErrorCode') or ''} {root.findtext('ErrorMessage') or ''}")
+            return []
+        ref  = (root.findtext('ReferenceCode') or '').strip()
+        base = (root.findtext('Url') or f"{_FLEX_BASE}.GetStatement").strip()
+        stmt = None
+        for _ in range(12):
+            await _aio.sleep(3)
+            s = await _aio.to_thread(_flex_http_get, f"{base}?t={FLEX_TOKEN}&q={ref}&v=3")
+            if '<FlexQueryResponse' in s:
+                stmt = s
+                break
+        if not stmt:
+            log("  ⚠️  Flex: Report nicht rechtzeitig fertig (Polling-Timeout)")
+            return []
+        try:
+            with open(os.path.join(_BASE, 'flex_last.xml'), 'w') as _fx:
+                _fx.write(stmt)
+        except Exception:
+            pass
+        sroot = _ET.fromstring(stmt)
+        groups: dict = {}
+        n = 0
+        for tr in sroot.iter('Trade'):
+            if tr.get('assetCategory') != 'OPT' or (tr.get('putCall') or '').upper() not in ('P', 'PUT'):
+                continue
+            try:
+                strike = float(tr.get('strike') or 0)
+                qty    = float(tr.get('quantity') or 0)
+                cash   = float(tr.get('proceeds') or 0) + float(tr.get('ibCommission') or 0)
+            except (TypeError, ValueError):
+                continue
+            und = tr.get('underlyingSymbol') or tr.get('symbol') or ''
+            exp = (tr.get('expiry') or '')[:8]
+            if not und or not exp:
+                continue
+            when = (tr.get('dateTime') or tr.get('tradeDate') or '').replace('T', ' ')
+            g = groups.setdefault((und, exp), {'cash': 0.0, 'legs': {}, 'last': '', 'n': 0})
+            g['cash'] += cash
+            g['legs'][strike] = g['legs'].get(strike, 0.0) + qty
+            g['n'] += 1
+            n += 1
+            if str(when) > g['last']:
+                g['last'] = str(when)
+        closed = []
+        for (und, exp), g in groups.items():
+            if g['n'] == 0 or any(abs(q) > 1e-6 for q in g['legs'].values()):
+                continue
+            closed.append({'symbol': und, 'exp': exp, 'pnl': round(g['cash'], 2),
+                           'strikes': sorted(g['legs'].keys()), 'last': g['last']})
+        log(f"  📊 Flex: {n} Options-Ausführungen, {len(closed)} geschlossene Spread(s) erkannt")
+        return closed
+    except Exception as _e:
+        log(f"  ⚠️  Flex-Abruf fehlgeschlagen: {_e}")
+        return []
+
+async def reconcile_history_from_flex():
+    closed = await fetch_flex_closed_spreads()
+    if not closed:
+        return
+    history: list = []
+    if os.path.exists(_HISTORY_FILE):
+        try:
+            with open(_HISTORY_FILE) as _hf:
+                history = json.load(_hf)
+        except Exception:
+            history = []
+    def _norm(v):
+        return str(v or '').replace('-', '')[:8]
+    existing = {(h.get('symbol'), _norm(h.get('expiry'))) for h in history}
+    added = corrected = 0
+    for t in closed:
+        sym, exp, strikes = t['symbol'], t['exp'], t['strikes']
+        exp_fmt = f"{exp[:4]}-{exp[4:6]}-{exp[6:8]}" if len(exp) == 8 else exp
+        if (sym, exp) in existing:
+            for h in history:
+                if h.get('symbol') == sym and _norm(h.get('expiry')) == exp \
+                   and (h.get('entry_unknown') or h.get('pnl') is None):
+                    h['pnl'] = t['pnl']
+                    h['entry_unknown'] = False
+                    h['reconciled'] = True
+                    corrected += 1
+            continue
+        when = t['last']
+        try:
+            d = str(when).replace(';', ' ')
+            if len(d) >= 8 and d[:8].isdigit():
+                when = f"{d[:4]}-{d[4:6]}-{d[6:8]}" + (f" {d[9:11]}:{d[11:13]}" if len(d) >= 13 else "")
+        except Exception:
+            pass
+        history.append({
+            'symbol':          sym,
+            'expiry':          exp_fmt,
+            'short_strike':    strikes[-1] if strikes else 0,
+            'long_strike':     strikes[0]  if strikes else 0,
+            'entry_per_share': None,
+            'exit_per_share':  None,
+            'pnl':             t['pnl'],
+            'entry_unknown':   False,
+            'status':          'reconciled',
+            'close_reason':    'flex_reconcile',
+            'closed_at':       when or datetime.now().strftime('%Y-%m-%d %H:%M'),
+            'reconciled':      True,
+            'source':          'flex',
+        })
+        added += 1
+    if added or corrected:
+        try:
+            _tmp = _HISTORY_FILE + '.tmp'
+            with open(_tmp, 'w') as _hf:
+                json.dump(history, _hf, indent=2)
+            os.replace(_tmp, _HISTORY_FILE)
+            log(f"  ✅ Flex-Reconcile: {added} Trade(s) nachgetragen, {corrected} P&L korrigiert")
+        except Exception as _e:
+            log(f"  ⚠️  Flex-Reconcile Schreibfehler: {_e}")
+
+async def _maybe_flex_reconcile(force: bool = False):
+    if not FLEX_ENABLED:
+        return
+    import time as _t
+    if not force and (_t.time() - _flex_state['last'] < FLEX_REFRESH_SEC):
+        return
+    _flex_state['last'] = _t.time()
+    await reconcile_history_from_flex()
+
 
 def _load_state():
     """Lädt aktive Spread-Positionen vom letzten Lauf — verhindert Duplikate nach Neustart.
@@ -576,14 +1042,19 @@ def _load_state():
         pass
 
 def _save_state():
-    """Schreibt aktive Spread-Positionen auf Disk (nur open/closing mit short_conid)."""
+    """Schreibt aktive Spread-Positionen auf Disk (nur open/closing mit short_conid).
+    Atomar via tmp + os.replace — ein Crash mitten im Write korrumpiert den State nicht."""
     try:
         import json
         data = {sym: info
                 for sym, info in _bot_trades.items()
                 if info.get('status') in ('open', 'closing', 'exit_retry') and info.get('short_conid')}
-        with open(_STATE_FILE, 'w') as f:
+        _tmp = _STATE_FILE + '.tmp'
+        with open(_tmp, 'w') as f:
             json.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(_tmp, _STATE_FILE)
     except Exception:
         pass
 
@@ -601,10 +1072,77 @@ def _cancel_order_by_id(ib, order_id: int, symbol: str, label: str):
     except Exception as e:
         log(f"  ⚠️  [{symbol}] Konnte {label}-Order #{order_id} nicht stornieren: {e}")
 
+async def _place_paper_oca(ib, sym):
+    """Self-Healing: platziert TP/SL als OCA-Paar NACH Entry-Fill, falls die
+    Bracket-Kinder beim Entry nicht angelegt werden konnten (Reject/Crash)."""
+    info = _bot_trades.get(sym)
+    if not info:
+        return
+    tp_close    = info.get('tp_price', 0)
+    sl_close    = info.get('sl_price', 0)
+    n_contracts = info.get('n_contracts', 1)
+    short_conid = info.get('short_conid', 0)
+    long_conid  = info.get('long_conid', 0)
+    if not (tp_close > 0 and sl_close > 0 and short_conid and long_conid):
+        log(f"  ⚠️  [{sym}] OCA-Fallback: Daten unvollständig — kein Bracket (TP={tp_close} SL={sl_close})")
+        return
+    try:
+        # Kauf-Konvention: BUY short / SELL long → BUY-Order schließt den Spread (positiver Debit)
+        bag = Bag(
+            symbol=sym, exchange='SMART', currency='USD',
+            comboLegs=[
+                ComboLeg(conId=short_conid, ratio=1, action='BUY',  exchange='SMART'),
+                ComboLeg(conId=long_conid,  ratio=1, action='SELL', exchange='SMART'),
+            ]
+        )
+        import random as _rnd, time as _time
+        _oca  = f"BPS_{sym}_{int(_time.time())}_{_rnd.randint(100,999)}"
+        _acct = ACCOUNT_ID or _cfg.get('ib_account', '')
+
+        tp_order = LimitOrder('BUY', n_contracts, tp_close, tif='GTC')
+        tp_order.ocaGroup = _oca
+        tp_order.ocaType  = 1
+        tp_order.transmit = True
+        tp_order.account = _acct
+
+        # SL als Stop-Order: Limit-BUY über Markt würde sofort füllen und die Position schließen
+        sl_order = StopOrder('BUY', n_contracts, sl_close, tif='GTC')
+        sl_order.ocaGroup = _oca
+        sl_order.ocaType  = 1
+        sl_order.transmit = True
+        sl_order.account = _acct
+
+        if _ibq is not None:
+            tp_trade = await _ibq.place(ib, bag, tp_order)
+            sl_trade = await _ibq.place(ib, bag, sl_order)
+        else:
+            tp_trade = ib.placeOrder(bag, tp_order)
+            sl_trade = ib.placeOrder(bag, sl_order)
+
+        _bot_trades[sym]['tp_order_id'] = tp_trade.order.orderId
+        _bot_trades[sym]['sl_order_id'] = sl_trade.order.orderId
+        _save_state()
+        log(f"  ✅ [{sym}] OCA-BRACKET (Fallback, post-fill) gesetzt — "
+            f"TP #{tp_trade.order.orderId} LMT ${tp_close:.2f} / SL #{sl_trade.order.orderId} STP ${sl_close:.2f}")
+    except Exception as _e:
+        import traceback as _tb
+        log(f"  ❌ [{sym}] OCA-Fallback post-fill fehlgeschlagen: {_e}\n{_tb.format_exc()}")
+
+
 def _on_order_status(trade):
     """IBKR Event-Handler: aktualisiert _bot_trades wenn Order gecancelt oder gefüllt wird."""
     sym = trade.contract.symbol
     if sym not in _bot_trades:
+        # Fill auf einem Symbol, das der Bot nicht (mehr) trackt — NICHT still verwerfen.
+        # Genau dieser stille Drop ließ z. B. den NFLX-Roundtrip aus der History fallen.
+        # Sichtbar machen; der Broker-Reconcile trägt den Trade später korrekt nach.
+        try:
+            if trade.orderStatus.status == 'Filled' and trade.contract.secType in ('OPT', 'BAG'):
+                log(f"  ⚠️  [{sym}] FILL auf UNGETRACKTEM Symbol "
+                    f"(@${abs(trade.orderStatus.avgFillPrice or 0):.2f}) — nicht in _bot_trades. "
+                    f"Wird beim nächsten Broker-Reconcile nachgetragen.")
+        except Exception:
+            pass
         return
     status = trade.orderStatus.status
     order_id = trade.order.orderId
@@ -612,24 +1150,99 @@ def _on_order_status(trade):
         if order_id in _expected_cancels:
             _expected_cancels.discard(order_id)
             return  # absichtliche TP/SL-Stornierung — Symbol nicht sperren
+        # TP/SL-Bracket-Kind storniert/abgelehnt → kein Entry-/Exit-Retry auslösen
+        _tp_c = _bot_trades[sym].get('tp_order_id', 0)
+        _sl_c = _bot_trades[sym].get('sl_order_id', 0)
+        if order_id and order_id in (_tp_c, _sl_c):
+            if _bot_trades[sym].get('status') in ('done', 'expired_otm', 'failed', 'cancelled'):
+                return  # Position bereits zu (z.B. OCA-Gegenstück nach TP/SL-Fill)
+            _label = 'TP' if order_id == _tp_c else 'SL'
+            _bot_trades[sym]['tp_order_id' if order_id == _tp_c else 'sl_order_id'] = 0
+            log(f"  ⚠️  [{sym}] {_label}-Order #{order_id} abgelehnt/storniert — "
+                f"Software-{_label} (monitor_exits) übernimmt")
+            _save_state()
+            return
         current_st = _bot_trades[sym].get('status', '')
         if current_st in ('open', 'closing', 'recovery_pending'):
-            # Position war offen — Exit gescheitert → in 60s nochmal versuchen
-            retry_ts = (datetime.now() + timedelta(seconds=60)).timestamp()
-            _bot_trades[sym]['status']   = 'exit_retry'
-            _bot_trades[sym]['retry_at'] = retry_ts
-            log(f"  🔁 [{sym}] Order #{order_id} abgelehnt — EXIT_RETRY geplant in 60s")
+            entry_oid = _bot_trades[sym].get('entry_order_id', -1)
+            if not _bot_trades[sym].get('fill_confirmed', True) and order_id == entry_oid:
+                # Entry-Order abgelehnt bevor sie gefüllt wurde — Retry oder aufgeben
+                _err = _fatal_err_of(trade, order_id)
+                if _err in _FATAL_ORDER_ERRORS:
+                    _bot_trades[sym]['status'] = 'failed'
+                    log(f"  🚫 [{sym}] Entry #{order_id} abgelehnt — IBKR Error {_err} ist "
+                        f"strukturell (Order wäre identisch falsch) → kein Retry, aufgegeben")
+                    _save_state()
+                    return
+                _MAX_ENTRY_RETRIES = 3
+                _rc = _bot_trades[sym].get('entry_retry_count', 0) + 1
+                if _rc <= _MAX_ENTRY_RETRIES:
+                    _delay = 60 * _rc   # 60 / 120 / 180 s
+                    _bot_trades[sym]['status']            = 'entry_retry'
+                    _bot_trades[sym]['entry_retry_count'] = _rc
+                    _bot_trades[sym]['entry_retry_at']    = (datetime.now() + timedelta(seconds=_delay)).timestamp()
+                    log(f"  🔁 [{sym}] Entry #{order_id} abgelehnt — RETRY {_rc}/{_MAX_ENTRY_RETRIES} in {_delay}s")
+                else:
+                    _bot_trades[sym]['status'] = 'failed'
+                    log(f"  🚫 [{sym}] Entry #{order_id} abgelehnt — {_MAX_ENTRY_RETRIES} Versuche erschöpft, aufgegeben")
+            else:
+                # Position war offen — Exit-Order gescheitert → Backoff-Retry
+                _delay = _exit_retry_delay(_bot_trades[sym])
+                retry_ts = (datetime.now() + timedelta(seconds=_delay)).timestamp()
+                _bot_trades[sym]['status']   = 'exit_retry'
+                _bot_trades[sym]['retry_at'] = retry_ts
+                log(f"  🔁 [{sym}] Order #{order_id} abgelehnt — EXIT_RETRY in {_delay}s "
+                    f"(Versuch #{_bot_trades[sym].get('retry_count', 1)})")
         else:
-            # Kein offener Trade (Entry-Order gecancelt) — nur überspringen
-            _bot_trades[sym]['status'] = 'cancelled'
-            log(f"  🚫 [{sym}] Order #{order_id} abgelehnt — kein offener Spread, Symbol übersprungen")
+            # Kein offener Trade (OCA TP/SL abgelehnt) — Entry-Retry falls noch nicht erschöpft
+            _err = _fatal_err_of(trade, order_id)
+            if _err in _FATAL_ORDER_ERRORS:
+                _bot_trades[sym]['status'] = 'cancelled'
+                log(f"  🚫 [{sym}] Order #{order_id} abgelehnt — IBKR Error {_err} ist "
+                    f"strukturell → kein Retry")
+                _save_state()
+                return
+            _MAX_ENTRY_RETRIES = 3
+            _rc = _bot_trades[sym].get('entry_retry_count', 0) + 1
+            if _rc <= _MAX_ENTRY_RETRIES:
+                _delay = 60 * _rc
+                _bot_trades[sym]['status']            = 'entry_retry'
+                _bot_trades[sym]['entry_retry_count'] = _rc
+                _bot_trades[sym]['entry_retry_at']    = (datetime.now() + timedelta(seconds=_delay)).timestamp()
+                log(f"  🔁 [{sym}] Order #{order_id} abgelehnt — ENTRY_RETRY {_rc}/{_MAX_ENTRY_RETRIES} in {_delay}s")
+            else:
+                _bot_trades[sym]['status'] = 'cancelled'
+                log(f"  🚫 [{sym}] Order #{order_id} abgelehnt — {_MAX_ENTRY_RETRIES} Versuche erschöpft, gecancelt")
         _save_state()
     elif status == 'Filled':
+        filled_qty = trade.orderStatus.filled or 0
+        total_qty  = trade.order.totalQuantity or 1
+        if 0 < filled_qty < total_qty:
+            log(f"  ⚠️  [{sym}] PARTIAL FILL: {filled_qty}/{total_qty} Kontrakte — "
+                f"Order #{order_id} noch aktiv. Position prüfen!")
+        _tp_oid = _bot_trades[sym].get('tp_order_id', 0)
+        _sl_oid = _bot_trades[sym].get('sl_order_id', 0)
         if _bot_trades[sym].get('status') == 'closing':
             exit_fill = abs(trade.orderStatus.avgFillPrice or 0)
             _bot_trades[sym]['status'] = 'done'
             _append_history(sym, _bot_trades[sym], exit_per_share=exit_fill)
             log(f"  💰 [{sym}] EXIT AUSGEFÜHRT @ ${exit_fill:.2f}/Share — Position geschlossen!")
+        elif order_id and _tp_oid and order_id == _tp_oid:
+            # IB-Bracket Take-Profit ausgeführt — kein close_spread() nötig
+            if _sl_oid:
+                _expected_cancels.add(_sl_oid)   # OCA storniert SL automatisch — kein Retry auslösen
+            exit_fill = abs(trade.orderStatus.avgFillPrice or 0)
+            _bot_trades[sym]['status'] = 'done'
+            _append_history(sym, _bot_trades[sym], exit_per_share=exit_fill)
+            log(f"  💰 [{sym}] TP AUSGEFÜHRT (IB-Bracket) @ ${exit_fill:.2f}/Share — Position geschlossen!")
+        elif order_id and _sl_oid and order_id == _sl_oid:
+            # IB-Bracket Stop-Loss ausgeführt — kein close_spread() nötig
+            if _tp_oid:
+                _expected_cancels.add(_tp_oid)   # OCA storniert TP automatisch — kein Retry auslösen
+            exit_fill = abs(trade.orderStatus.avgFillPrice or 0)
+            _bot_trades[sym]['status'] = 'done'
+            _append_history(sym, _bot_trades[sym], exit_per_share=exit_fill)
+            log(f"  🛑 [{sym}] SL AUSGEFÜHRT (IB-Bracket) @ ${exit_fill:.2f}/Share — Position geschlossen!")
         else:
             _bot_trades[sym]['status']        = 'open'
             _bot_trades[sym]['fill_confirmed'] = True   # Entry gefüllt — Fill-Timeout deaktiviert
@@ -638,7 +1251,12 @@ def _on_order_status(trade):
                 _bot_trades[sym]['entry_per_share'] = abs(fill)
                 log(f"  💰 [{sym}] TRADE AUSGEFÜHRT @ ${abs(fill):.2f}/Share — Viel Erfolg!")
             else:
-                log(f"  ✅ [{sym}] Entry-Order bestätigt (Fill-Preis folgt)")
+                _saved_ep = _bot_trades[sym].get('entry_per_share', 0) or 0
+                log(f"  ✅ [{sym}] Entry bestätigt (avgFillPrice=0 — Limit ${_saved_ep:.2f}/Share als Entry-Credit)")
+            # Self-Healing: Bracket-Kinder fehlen (Reject beim Entry)? → OCA-Paar nachschieben
+            if _ib_ref is not None and not _bot_trades[sym].get('tp_order_id') \
+                    and not _bot_trades[sym].get('sl_order_id'):
+                asyncio.ensure_future(_place_paper_oca(_ib_ref, sym))
         _save_state()
 
 def _bs_put(S, K, T, sigma, r=0.045):
@@ -654,10 +1272,8 @@ def _bs_put(S, K, T, sigma, r=0.045):
     d2 = d1 - sigma * math.sqrt(T)
     return K * math.exp(-r * T) * ncdf(-d2) - S * ncdf(-d1)
 
-def _yf_net_credit(puts, short_strike, long_strike, short_bid_yf, demo_mode: bool):
-    """Berechnet den Netto-Credit aus yfinance-Daten.
-    Demo-Modus:  Mid-Point pro Leg: (Short-Bid+Ask)/2 − (Long-Bid+Ask)/2
-    Live-Modus:  Konservativ: Short-Bid − Long-Ask
+def _yf_net_credit(puts, short_strike, long_strike, short_bid_yf):
+    """Berechnet den Netto-Credit aus yfinance-Daten (konservativ: Short-Bid − Long-Ask).
     Gibt (praemie, quelle) zurück oder None wenn Daten fehlen."""
     import math as _m
     def _safe(v):
@@ -672,21 +1288,30 @@ def _yf_net_credit(puts, short_strike, long_strike, short_bid_yf, demo_mode: boo
         if sr.empty or lr.empty:
             return None
         s_bid = _safe(sr.iloc[0]['bid'])
-        s_ask = _safe(sr.iloc[0]['ask'])
-        l_bid = _safe(lr.iloc[0]['bid'])
         l_ask = _safe(lr.iloc[0]['ask'])
-        if demo_mode and s_bid and s_ask:
-            s_mid = (s_bid + s_ask) / 2
-            l_mid = ((l_bid + l_ask) / 2) if l_bid and l_ask else (l_ask or 0)
-            net = round(s_mid - l_mid, 2)
-            if net > 0:
-                return net, "yfinance (Mid-Point)"
-        elif s_bid and l_ask:
+        if s_bid and l_ask:
             net = round(max(s_bid - l_ask, 0.01), 2)
             return net, "yfinance (Net Bid-Ask)"
     except Exception:
         pass
     return None
+
+def _bs_iv_from_price(S, K, T, market_price, r=0.045):
+    """Rückrechnung der impliziten Volatilität via Bisektion aus dem Optionspreis (Mid = (Bid+Ask)/2)."""
+    if T <= 0 or market_price <= 0 or S <= 0 or K <= 0:
+        return None
+    lo, hi = 0.01, 5.0
+    for _ in range(60):
+        mid_iv = (lo + hi) / 2
+        bs = _bs_put(S, K, T, mid_iv, r)
+        if bs < market_price:
+            lo = mid_iv
+        else:
+            hi = mid_iv
+        if hi - lo < 0.0001:
+            break
+    iv = (lo + hi) / 2
+    return iv if 0.05 <= iv <= 3.0 else None
 
 def _bs_prob_otm(S, K, T, sigma, r=0.045):
     """Wahrscheinlichkeit, dass Put OTM verfällt = N(d2) = Gewinnwahrscheinlichkeit für Short Put."""
@@ -700,6 +1325,21 @@ def _bs_prob_otm(S, K, T, sigma, r=0.045):
     return (1 - p) if d2 > 0 else p
 
 
+def _bs_put_delta(S, K, T, sigma, r=0.045):
+    """|Delta| eines Short-Puts via Black-Scholes — Fallback wenn IB keine modelGreeks
+    liefert (auf Paper-/Delayed-Daten häufig). Sorgt dafür, dass das Delta-Gate beim
+    Entry nie still umgangen wird. |Put-Delta| = N(-d1)."""
+    if T <= 0 or sigma <= 0 or S <= 0 or K <= 0:
+        return 1.0 if S < K else 0.0
+    def ncdf(x):
+        t = 1.0 / (1.0 + 0.2316419 * abs(x))
+        d = 0.3989423 * math.exp(-x * x / 2)
+        p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.7814779 + t * (-1.8212560 + t * 1.3302744))))
+        return (1 - p) if x > 0 else p
+    d1 = (math.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * math.sqrt(T))
+    return ncdf(-d1)
+
+
 def _check_credit(credit: float, breite: float, prob_otm: float):
     """Dynamischer Credit-Check: Mindestprämie = MAX(12% der Spread-Breite, $45).
     P(Win)-Anforderung steigt wenn die Prämie niedrig relativ zur Breite ist.
@@ -707,7 +1347,7 @@ def _check_credit(credit: float, breite: float, prob_otm: float):
     Returns (passes: bool, required_credit: float, min_pwin: float)
     """
     spread_risk = breite * 100
-    required    = max(spread_risk * MIN_CREDIT_PERCENT, MIN_CREDIT_ABS)
+    required    = MIN_CREDIT_ABS
 
     if credit < required:
         return False, required, None
@@ -782,190 +1422,257 @@ async def get_market_data(symbol, ib=None):
     return await _get_market_data_yf(symbol)
 
 
-async def _get_market_data_yf(symbol, ib=None):
-    """Kurs + ATM-IV: IB-modelGreeks primär (kein Rate-Limit), yfinance als Fallback."""
-    global _yf_blocked_until
+async def _get_market_data_yf(symbol, ib=None, price_hint: float = 0.0):
+    """IV via OPRA/Delayed: ATM-Strike aus Kurs, impliedVolatility → modelGreeks → Bid/Ask-Fallback.
+    price_hint: bereits bekannter Aktienkurs (z.B. aus yfinance) — vermeidet doppelten IB-Cache-Lookup."""
+    import math as _math
 
-    # ── Versuch 1: IB modelGreeks (ATM-Put, '' genTickList → Greeks automatisch) ─
-    if ib is not None and ib.isConnected() and symbol in _strike_map:
-        try:
-            sm = _strike_map[symbol]
-            price_ref = None
-            # Kurs aus ib_price_data wenn vorhanden, sonst None (wird im Optionspfad nicht gebraucht)
-            strikes   = sm.get('strikes', [])
-            expiries  = sm.get('expirations', [])
-            if strikes and expiries:
-                today = datetime.now()
-                # Nächste Expiry mit ~30-45 DTE
-                exp = min(
-                    expiries,
-                    key=lambda e: abs((datetime.strptime(e, '%Y%m%d') - today).days - 38)
-                )
-                dte_e = (datetime.strptime(exp, '%Y%m%d') - today).days
-                if dte_e >= 7:
-                    # ATM-Strike: wähle den Mittleren der sortierten Strikes als Näherung
-                    atm_strike = sorted(strikes)[len(strikes) // 2]
-                    opt_con = Option(symbol, exp, atm_strike, 'P', 'SMART')
-                    await ib.qualifyContractsAsync(opt_con)
-                    if opt_con.conId:
-                        t_opt = None
+    if ib is None or not ib.isConnected() or symbol not in _strike_map:
+        return None, None
+
+    try:
+        sm = _strike_map[symbol]
+        strikes  = sm.get('strikes', [])
+        expiries = sm.get('expirations', [])
+        if not strikes or not expiries:
+            return None, None
+
+        # Aktienkurs: IB-Cache primär, dann übergebener Hint (yfinance), kein Extra-API-Call
+        price = None
+        for t in ib.tickers():
+            if t.contract and t.contract.symbol == symbol and t.contract.secType == 'STK':
+                for val in [t.last, t.close,
+                            getattr(t, 'delayedLast',  None),
+                            getattr(t, 'delayedClose', None)]:
+                    if val is not None and val > 0 and not _math.isnan(val):
+                        price = float(val)
+                        break
+                if price:
+                    break
+        if (not price or price <= 0) and price_hint > 0:
+            price = price_hint  # yfinance-Preis aus _yf_stock_scan verwenden
+        if not price or price <= 0:
+            return None, None
+
+        global _iv_use_delayed, _iv_yf_only, _iv_yf_hits
+
+        iv = None
+
+        # ── Billigster Pfad: IB-berechnete ATM-IV (Generic Tick 106) ─────────────
+        # IBKR liefert pro optionierbarem Underlying eine 30-Tage-ATM-IV direkt am
+        # Aktien-Stream (Tick 106). Sie wird beim Hintergrund-Streaming mit angefordert
+        # und kostet hier KEINE zusätzliche Anfrage → kein Rate-Limit möglich.
+        if _IV_SOURCE != 'yfinance':
+            for t in ib.tickers():
+                if (t.contract and t.contract.symbol == symbol
+                        and t.contract.secType == 'STK'):
+                    iv_c = getattr(t, 'impliedVolatility', None)
+                    if _iv_valid(iv_c):
+                        iv = float(iv_c)
+                    break
+
+        # ── IB-Pfad: ATM-Put-Optionsleitung (nur wenn Tick 106 nichts lieferte) ──
+        if not iv and _IV_SOURCE != 'yfinance':
+            # Echter ATM-Strike: nächster Strike zum aktuellen Kurs
+            strike = min(strikes, key=lambda s: abs(s - price))
+
+            # Expiry ~38 DTE
+            today = datetime.now()
+            exp = min(expiries, key=lambda e: abs((datetime.strptime(e, '%Y%m%d') - today).days - 38))
+            if (datetime.strptime(exp, '%Y%m%d') - today).days >= 7:
+                opt_con = Option(symbol, exp, strike, 'P', 'SMART')
+                await _ib_md_pace()
+                await ib.qualifyContractsAsync(opt_con)
+
+                # Wenn ATM-Strike für diese Expiry nicht existiert → bis zu 4 nächste Strikes versuchen
+                if not opt_con.conId:
+                    alt_strikes = sorted(strikes, key=lambda s: abs(s - price))[:5]
+                    for alt_s in alt_strikes:
+                        if alt_s == strike:
+                            continue
+                        opt_alt = Option(symbol, exp, alt_s, 'P', 'SMART')
+                        await _ib_md_pace()
+                        await ib.qualifyContractsAsync(opt_alt)
+                        if opt_alt.conId:
+                            opt_con = opt_alt
+                            strike = alt_s
+                            break
+
+                if opt_con.conId:
+                    if _iv_use_delayed:
+                        ib.reqMarketDataType(3)
+                    else:
+                        ib.reqMarketDataType(1)
+                    await _ib_md_pace()
+                    t_opt = ib.reqMktData(opt_con, '', False, False)
+
+                    def _valid_iv(v) -> bool:
                         try:
-                            t_opt = ib.reqMktData(opt_con, '', False, False)  # '' → Greeks automatisch
-                            iv_ib = None
-                            for _ in range(8):   # max 4s warten
-                                await asyncio.sleep(0.5)
-                                mg = getattr(t_opt, 'modelGreeks', None)
-                                if mg and getattr(mg, 'impliedVol', None) and mg.impliedVol > 0:
-                                    iv_ib = float(mg.impliedVol)
+                            return v is not None and v > 0 and not _math.isnan(v)
+                        except Exception:
+                            return False
+
+                    for _ in range(10):  # max 5s
+                        await asyncio.sleep(0.5)
+                        for grk_attr in ('bidGreeks', 'askGreeks'):
+                            grk = getattr(t_opt, grk_attr, None)
+                            if grk:
+                                iv_raw = getattr(grk, 'impliedVol', None)
+                                if _valid_iv(iv_raw):
+                                    iv = float(iv_raw)
                                     break
-                            if iv_ib and iv_ib > 0:
-                                return None, iv_ib   # Preis kommt aus ib_price_data, IV ist das Ziel
-                        finally:
-                            try:
-                                ib.cancelMktData(opt_con)  # Contract, nicht Ticker
-                            except Exception:
-                                pass
+                        if iv:
+                            break
+                        mg = getattr(t_opt, 'modelGreeks', None)
+                        if mg:
+                            iv_raw = getattr(mg, 'impliedVol', None)
+                            if _valid_iv(iv_raw):
+                                iv = float(iv_raw)
+                                break
+                        bid = getattr(t_opt, 'bid', None)
+                        ask = getattr(t_opt, 'ask', None)
+                        if _valid_iv(bid) and _valid_iv(ask):
+                            mid_price = (bid + ask) / 2.0
+                            T_years   = (datetime.strptime(exp, '%Y%m%d') - datetime.now()).days / 365.0
+                            iv_bs = _bs_iv_from_price(price, strike, T_years, mid_price)
+                            if iv_bs:
+                                iv = iv_bs
+                                break
+
+                    await asyncio.sleep(0.2)
+                    try:
+                        ib.cancelMktData(t_opt)
+                    except Exception:
+                        pass
+
+                    # Kein IV via Type 1 → Fallback auf Type 3
+                    if not iv and not _iv_use_delayed:
+                        ib.reqMarketDataType(3)
+                        await _ib_md_pace()
+                        t_opt3 = ib.reqMktData(opt_con, '', False, False)
+                        for _ in range(10):
+                            await asyncio.sleep(0.5)
+                            for grk_attr in ('bidGreeks', 'askGreeks', 'modelGreeks'):
+                                grk = getattr(t_opt3, grk_attr, None)
+                                if grk:
+                                    iv_raw = getattr(grk, 'impliedVol', None)
+                                    if _valid_iv(iv_raw):
+                                        iv = float(iv_raw)
+                                        break
+                            if iv:
+                                break
+                            bid3 = getattr(t_opt3, 'bid', None)
+                            ask3 = getattr(t_opt3, 'ask', None)
+                            if _valid_iv(bid3) and _valid_iv(ask3):
+                                T_y = (datetime.strptime(exp, '%Y%m%d') - datetime.now()).days / 365.0
+                                iv_bs = _bs_iv_from_price(price, strike, T_y, (bid3 + ask3) / 2.0)
+                                if iv_bs:
+                                    iv = iv_bs
+                                    break
+                        await asyncio.sleep(0.2)
+                        try:
+                            ib.cancelMktData(t_opt3)
+                        except Exception:
+                            pass
+                        if iv:
+                            if not _iv_use_delayed:
+                                _iv_use_delayed = True
+                                log(f"   ℹ️  OPRA Type 1 ohne Daten — wechsle dauerhaft auf Type 3 (Delayed) für IV")
+                            log(f"   [IV {symbol}] Type-3: IV={iv:.1%} (strike={strike})")
+
+        # ── Fallback: yfinance Options-Chain (nur wenn IV-Quelle nicht 'ib' erzwingt) ──
+        if not iv and _IV_SOURCE != 'ib':
+            try:
+                import yfinance as _yf
+                from datetime import timedelta as _td
+                def _yf_iv():
+                    _t    = _yf.Ticker(symbol)
+                    _exps = _t.options
+                    if not _exps:
+                        return None
+                    _tgt  = datetime.now() + _td(days=38)
+                    _best = min(_exps,
+                                key=lambda e: abs((datetime.strptime(e, '%Y-%m-%d') - _tgt).days))
+                    _puts = _t.option_chain(_best).puts
+                    if _puts.empty:
+                        return None
+                    _row  = _puts.iloc[(_puts['strike'] - price).abs().argsort()[:1]]
+                    _val  = float(_row['impliedVolatility'].values[0])
+                    return _val if _val > 0 else None
+                iv_yf = await asyncio.wait_for(asyncio.to_thread(_yf_iv), timeout=12)
+                if iv_yf:
+                    iv = iv_yf
+                    _iv_yf_hits += 1
+                    log(f"   [IV {symbol}] yf-Chain: IV={iv:.1%}")
+                else:
+                    log(f"   [IV {symbol}] yf-Chain: kein IV für {symbol}")
+            except Exception as _e:
+                log(f"   [IV {symbol}] yf-Chain Fehler: {_e}")
+
+        return (None, iv) if (iv and iv > 0) else (None, None)
+
+    except Exception:
+        pass
+
+    return None, None
+
+async def _yf_stock_scan(symbols: list, ib=None) -> tuple:
+    """Aktienkurse: IB-Cache primär, yfinance-Fallback für fehlende Symbole.
+    Gibt (results, ib_count) zurück — ib_count = Anzahl Preise direkt aus IB."""
+    import math as _math
+    results = {}
+    ib_count = 0
+
+    # ── Primär: IB-Ticker-Cache (Type-4-Stream, <0.1s) ─────────────────────
+    if ib is not None and ib.isConnected():
+        try:
+            cache = {t.contract.symbol: t for t in ib.tickers()
+                     if t.contract and t.contract.secType == 'STK'}
+            for sym in symbols:
+                t = cache.get(sym)
+                if t is None:
+                    continue
+                price = None
+                for val in [t.last, t.close,
+                            getattr(t, 'delayedLast',  None),
+                            getattr(t, 'delayedClose', None)]:
+                    if val is not None and val > 0 and not _math.isnan(val):
+                        price = float(val)
+                        break
+                if price:
+                    # IB-berechnete ATM-IV (Tick 106) gleich mitnehmen, falls am Stream vorhanden
+                    iv_c = getattr(t, 'impliedVolatility', None)
+                    iv_stream = float(iv_c) if (_IV_SOURCE != 'yfinance' and _iv_valid(iv_c)) else None
+                    results[sym] = (price, iv_stream)
+                    ib_count += 1
         except Exception:
             pass
 
-    # ── Versuch 2: yfinance (Fallback — übersprungen wenn Cooldown aktiv) ──────
-    import time as _t2
-    if _t2.time() < _yf_blocked_until:
-        return None, None   # Cooldown aktiv → kein yfinance-Versuch
-
-    def _fetch():
-        import yfinance as yf
-        import time as _time
-        def _yf_call(fn, retries=3):
-            for i in range(retries):
-                try:
-                    return fn()
-                except Exception as e:
-                    if i < retries - 1 and ('Too Many Requests' in str(e) or 'Rate limited' in str(e)):
-                        _time.sleep(3 * (2 ** i))
-                        continue
-                    raise
-        ticker = yf.Ticker(symbol)
-        try:
-            price = ticker.fast_info['last_price']
-        except Exception:
-            hist = ticker.history(period='1d')
-            price = float(hist['Close'].iloc[-1]) if not hist.empty else None
-        if not price or price != price:
-            return None, None
-        expirations = _yf_call(lambda: ticker.options)
-        if not expirations:
-            return price, None
-        today = datetime.now()
-        dte_map = [(e, (datetime.strptime(e, '%Y-%m-%d') - today).days) for e in expirations]
-        valid = [e for e, d in dte_map if MIN_DTE <= d <= MAX_DTE]
-        if not valid:
-            candidates = [(e, d) for e, d in dte_map if d >= 14]
-            expiry = min(candidates, key=lambda x: abs(x[1] - MIN_DTE))[0] if candidates else expirations[-1]
-        else:
-            expiry = valid[0]
-        puts = _yf_call(lambda: ticker.option_chain(expiry).puts)
-        if puts.empty:
-            return price, None
-        atm_idx = (puts['strike'] - price).abs().idxmin()
-        iv = puts.loc[atm_idx, 'impliedVolatility']
-        return price, float(iv) if iv == iv else None
-    try:
-        return await asyncio.wait_for(asyncio.to_thread(_fetch), timeout=25)
-    except asyncio.TimeoutError:
-        log(f"   [{symbol}] ⏱️  yfinance Timeout — überspringe")
-        return None, None
-    except Exception as e:
-        if 'Rate limit' in str(e) or 'Too Many Requests' in str(e):
-            import time as _t3
-            _yf_blocked_until = _t3.time() + _YF_COOLDOWN
-        return None, None
-
-async def _yf_stock_scan(symbols: list, ib=None) -> dict:
-    """Aktienpreise: yfinance Bulk-Download primär, IB-Streaming als Fallback.
-    Bei Rate-Limit: 10-Minuten-Cooldown → sofort zu IB, kein 27s-Timeout."""
-    import time as _t
-    global _yf_blocked_until
-
-    results = {}
-
-    # ── Versuch 1: yfinance Bulk-Download (übersprungen wenn Cooldown aktiv) ──
-    if _t.time() < _yf_blocked_until:
-        remaining = int(_yf_blocked_until - _t.time())
-        log(f"   ⏭️  yfinance Cooldown noch {remaining}s — direkt zu IB")
-    else:
-        def _fetch_yf():
-            import yfinance as yf
-            import pandas as pd
-            df = yf.download(
-                tickers=' '.join(symbols),
-                period='1d', interval='1m',
-                progress=False, auto_adjust=True,
-            )
-            if df is None or df.empty:
-                return {}
-            out = {}
-            close = df.get('Close', df.get('close'))
-            if close is None:
-                return {}
-            if isinstance(close, pd.Series):
-                last = close.dropna()
-                if len(last) > 0 and len(symbols) == 1:
-                    out[symbols[0]] = (float(last.iloc[-1]), None)
-            else:
-                for sym in symbols:
-                    if sym in close.columns:
-                        last = close[sym].dropna()
-                        if len(last) > 0:
-                            out[sym] = (float(last.iloc[-1]), None)
-            return out
-
-        try:
-            results = await asyncio.wait_for(asyncio.to_thread(_fetch_yf), timeout=30)
-            if len(results) >= len(symbols) * 0.5:
-                return results
-            log(f"   ⚠️  yfinance: nur {len(results)}/{len(symbols)} Preise — wechsle zu IB")
-        except Exception:
-            results = {}
-            _yf_blocked_until = _t.time() + _YF_COOLDOWN
-            log(f"   ⚠️  yfinance Rate-Limit — Cooldown {_YF_COOLDOWN//60}min, wechsle zu IB")
-
-    # ── Fallback: IB-Streaming + sofort Cancel (kein snapshot=True → kein Error 10213) ─
-    # Semaphore(15): max 15 offene Subscriptions gleichzeitig — weit unter dem 100er-Limit.
-    # Cancel läuft noch innerhalb des Semaphores → Subscription-Count bleibt sauber.
-    if ib is None or not ib.isConnected():
-        log(f"   ⚠️  IB nicht verbunden — kein Fallback verfügbar")
-        return results
-
+    # ── Fallback: yfinance für Symbole die IB nicht liefert ─────────────────
     missing = [s for s in symbols if s not in results]
-    log(f"   📡 IB-Streaming für {len(missing)} Symbole (Schlusskurs) ...")
-    sem_ib = asyncio.Semaphore(8)  # max 8 gleichzeitig — weit unter 100er-Limit
+    if missing:
+        import yfinance as _yf
+        _sem_yf = asyncio.Semaphore(8)
 
-    async def _fetch_ib(sym):
-        async with sem_ib:
-            con = Stock(sym, 'SMART', 'USD')
-            try:
-                await ib.qualifyContractsAsync(con)
-                if not con.conId:
-                    return
-                t = ib.reqMktData(con, '', False, False)
-                for _ in range(4):                         # max 0.8s warten
-                    await asyncio.sleep(0.2)
-                    price = (t.close if (t.close and t.close > 0) else
-                             t.last  if (t.last  and t.last  > 0) else None)
+        async def _fetch_yf(sym):
+            async with _sem_yf:
+                try:
+                    def _get():
+                        t = _yf.Ticker(sym)
+                        info = t.fast_info
+                        return getattr(info, 'last_price', None) or getattr(info, 'previous_close', None)
+                    price = await asyncio.wait_for(asyncio.to_thread(_get), timeout=8)
                     if price and price > 0:
                         results[sym] = (float(price), None)
-                        break
-            except Exception:
-                pass
-            finally:
-                try:
-                    ib.cancelMktData(con)  # Contract übergeben, nicht Ticker!
                 except Exception:
                     pass
 
-    await asyncio.gather(*[_fetch_ib(s) for s in missing], return_exceptions=True)
-    return results
+        await asyncio.gather(*[_fetch_yf(s) for s in missing], return_exceptions=True)
+        yf_count = sum(1 for s in missing if s in results)
+        if yf_count:
+            log(f"   📡 {yf_count}/{len(missing)} Preise via yfinance-Fallback")
+
+    return results, ib_count
 
 
 async def check_news_trigger(symbol):
@@ -1045,69 +1752,98 @@ _vix_cache_val: float = 0.0
 _vix_cache_ts:  float = 0.0
 _VIX_CACHE_TTL = 120  # VIX max alle 2 Minuten neu holen
 
+async def start_background_streaming(symbols: list, ib) -> None:
+    """Einmalig beim Start: VIX (Type 3) + alle Watchlist-Aktien (Type 4) als Dauer-Stream."""
+    log(f"   ⚙️  Starte Hintergrund-Streams für {len(symbols)} Symbole + VIX ...")
+
+    # VIX: Type 3 — CBOE-Index, kein Live-Abo nötig
+    try:
+        ib.reqMarketDataType(3)
+        vix_con = Index('VIX', 'CBOE')
+        await ib.qualifyContractsAsync(vix_con)
+        if vix_con.conId:
+            ib.reqMktData(vix_con, '', False, False)
+            log("   ✅ VIX-Stream gestartet (Type 3 Delayed)")
+    except Exception as e:
+        log(f"   ⚠️  VIX-Stream fehlgeschlagen: {e}")
+
+    import math as _math
+    # Generic Ticks: 104 = Option Historical Vol, 106 = Option Implied Vol (ATM, 30T)
+    _GEN_TICKS = '104,106' if _IV_SOURCE != 'yfinance' else ''
+
+    def _has_price(t) -> bool:
+        for val in [t.last, t.close,
+                    getattr(t, 'delayedLast', None), getattr(t, 'delayedClose', None)]:
+            if val is not None and val > 0 and not _math.isnan(val):
+                return True
+        return False
+
+    async def _open_stock_streams(md_type: int) -> tuple:
+        """Öffnet alle Aktien-Streams im gewünschten Markt-Daten-Typ. Gibt (tickers, count) zurück."""
+        ib.reqMarketDataType(md_type)
+        _tickers, _count = [], 0
+        for sym in symbols:
+            try:
+                con = Stock(sym, 'SMART', 'USD')
+                await ib.qualifyContractsAsync(con)
+                if con.conId:
+                    await _ib_md_pace()
+                    _tickers.append(ib.reqMktData(con, _GEN_TICKS, False, False))
+                    _count += 1
+            except Exception:
+                pass
+        return _tickers, _count
+
+    # Primärer Versuch: konfigurierter Typ (Default 1 = Live, nötig für berechnete IV)
+    stock_md_type = int(_cfg.get('stock_md_type', 1))
+    _type_name = {1: 'Live', 2: 'Frozen', 3: 'Delayed', 4: 'Delayed-Frozen'}.get(stock_md_type, str(stock_md_type))
+    log(f"   ⚙️  Aktien-Streams: Markt-Daten-Typ {stock_md_type} ({_type_name}), Generic Ticks '{_GEN_TICKS or '—'}'")
+    tickers, count = await _open_stock_streams(stock_md_type)
+
+    log(f"   ✅ {count}/{len(symbols)} Aktien-Streams geöffnet — warte 10s auf erste Daten ...")
+    await asyncio.sleep(10)  # Warm-up: letzte Symbole in der Liste brauchen mehr Zeit
+
+    # ── Selbstheilung: liefert der Live-Typ zu wenige Kurse (kein US-Aktien-Realtime-Abo?),
+    #    auf Type 4 (Delayed-Frozen) zurückfallen — schützt den Preis-Feed. ──────────────
+    priced = sum(1 for t in tickers if _has_price(t))
+    if stock_md_type == 1 and count and priced < count * 0.5:
+        log(f"   ⚠️  Nur {priced}/{count} Live-Kurse — kein US-Aktien-Realtime? Fallback auf Type 4 (Delayed-Frozen)")
+        for t in list(tickers):
+            try:
+                ib.cancelMktData(t.contract)
+            except Exception:
+                pass
+        await asyncio.sleep(0.5)
+        tickers, count = await _open_stock_streams(4)
+        await asyncio.sleep(10)
+        priced = sum(1 for t in tickers if _has_price(t))
+
+    iv_ready = sum(1 for t in tickers if _iv_valid(getattr(t, 'impliedVolatility', None)))
+    log(f"   ✅ Daten-Pool bereit — {priced}/{count} Kurse, {iv_ready}/{count} mit IB-IV (Tick 106)")
+    if _IV_SOURCE != 'yfinance' and iv_ready == 0:
+        log("   ℹ️  Noch keine IB-IV am Aktien-Stream — IV kommt pro Symbol via ATM-Put (gepaced)"
+            + (", sonst yfinance" if _IV_SOURCE == 'auto' else ""))
+    ib.reqMarketDataType(1)  # Für Options-Scan (OPRA) zurück auf Live
+
+
 async def get_vix(ib=None) -> float:
-    """VIX primär via IB-Snapshot (CBOE), Fallback yfinance, dann Cache."""
-    import time as _t
+    """Liest VIX direkt aus dem Hintergrund-Cache — kein API-Aufruf im Zyklus."""
     import math
-    global _vix_cache_val, _vix_cache_ts
-    if _vix_cache_val > 0 and _t.time() - _vix_cache_ts < _VIX_CACHE_TTL:
+    global _vix_cache_val
+    if ib is None or not ib.isConnected():
         return _vix_cache_val
-
-    val = 0.0
-
-    # ── Versuch 1: IB-Streaming primär (kein snapshot=True → kein Error 10213) ────
-    if ib is not None and ib.isConnected():
-        t_vix = None
-        try:
-            vix_con = Index('VIX', 'CBOE')
-            await ib.qualifyContractsAsync(vix_con)
-            if vix_con.conId:
-                t_vix = ib.reqMktData(vix_con, '', False, False)  # Streaming
-                for _ in range(6):                                  # max 3s
-                    await asyncio.sleep(0.5)
-                    v = (t_vix.last  if (t_vix.last  and t_vix.last  > 0 and not math.isnan(t_vix.last))  else
-                         t_vix.close if (t_vix.close and t_vix.close > 0 and not math.isnan(t_vix.close)) else None)
-                    if v and v > 0:
-                        val = float(v)
-                        break
-        except Exception:
-            pass
-        finally:
-            try:
-                ib.cancelMktData(vix_con)  # Contract, nicht Ticker
-            except Exception:
-                pass
-
-    # ── Versuch 2: yfinance (Fallback wenn IB nichts liefert) ───────────────
-    if val <= 0:
-        def _fetch_yf():
-            import yfinance as yf
-            try:
-                fi = yf.Ticker('^VIX').fast_info
-                v = getattr(fi, 'last_price', None) or getattr(fi, 'lastPrice', None)
-                if v and float(v) > 0:
-                    return float(v)
-            except Exception:
-                pass
-            try:
-                df = yf.download('^VIX', period='1d', interval='1m',
-                                 progress=False, auto_adjust=True)
-                if not df.empty and 'Close' in df.columns:
-                    last = df['Close'].dropna()
-                    if len(last) > 0:
-                        return float(last.iloc[-1])
-            except Exception:
-                pass
-            return 0.0
-        try:
-            val = await asyncio.wait_for(asyncio.to_thread(_fetch_yf), timeout=15) or 0.0
-        except Exception:
-            val = 0.0
-
-    if val > 0:
-        _vix_cache_val = val
-        _vix_cache_ts  = _t.time()
-    return val if val > 0 else _vix_cache_val
+    try:
+        for t in ib.tickers():
+            if t.contract and t.contract.symbol == 'VIX' and t.contract.secType == 'IND':
+                for val in [t.last, t.close,
+                            getattr(t, 'delayedLast',  None),
+                            getattr(t, 'delayedClose', None)]:
+                    if val is not None and val > 0 and not math.isnan(val):
+                        _vix_cache_val = float(val)
+                        return _vix_cache_val
+    except Exception:
+        pass
+    return _vix_cache_val
 
 
 def vix_regime(vix: float) -> tuple:
@@ -1212,12 +1948,90 @@ def _compute_liq_score(symbol: str, oi: float, vol: float) -> float:
     return min(1.0, oi_score * 0.6 + vol_score * 0.4)
 
 
-async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = False, iv_spike: bool = False):
+# ── IV-Rank: aktuelle IV relativ zur 52-Wochen-Vol-Historie des Symbols ──────
+_iv_rank_cache: dict = {}
+_sem_iv_rank = None
+_IV_RANK_VOL_PREMIUM = 1.20
+
+async def _get_iv_rank(symbol: str, current_iv: float):
+    """Perzentil der aktuellen IV in der 1-Jahres-Vol-Verteilung (0.0–1.0 oder None)."""
+    global _sem_iv_rank
+    if _sem_iv_rank is None:
+        _sem_iv_rank = asyncio.Semaphore(5)
+    today = datetime.now().strftime('%Y-%m-%d')
+    cached = _iv_rank_cache.get(symbol)
+    if cached and cached[0] == today:
+        dist = cached[1]
+    else:
+        def _fetch():
+            import yfinance as _yf
+            h = _yf.Ticker(symbol).history(period='1y', interval='1d', auto_adjust=True)
+            return [float(c) for c in h['Close'].dropna()]
+        try:
+            async with _sem_iv_rank:
+                closes = await asyncio.wait_for(asyncio.to_thread(_fetch), timeout=25)
+        except Exception:
+            return None
+        if not closes or len(closes) < 80:
+            _iv_rank_cache[symbol] = (today, [])
+            return None
+        dist = []
+        for i in range(21, len(closes)):
+            rets = [math.log(closes[j] / closes[j - 1]) for j in range(i - 20, i + 1)]
+            mean = sum(rets) / len(rets)
+            var  = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)
+            dist.append(math.sqrt(var * 252) * _IV_RANK_VOL_PREMIUM)
+        _iv_rank_cache[symbol] = (today, dist)
+    if not dist:
+        return None
+    return sum(1 for v in dist if v < current_iv) / len(dist)
+
+
+_trend_cache: dict = {}
+
+async def _get_trend_context(symbol: str):
+    """Liefert {price, sma, low_52w, high_52w} aus 1J Tagesschluss — Basis für den
+    Trend-/Lokationsfilter. Gibt None zurück wenn keine Historie da ist (dann greift
+    das Gate nicht, d. h. fail-open statt Trade fälschlich zu blockieren)."""
+    global _sem_iv_rank
+    if _sem_iv_rank is None:
+        _sem_iv_rank = asyncio.Semaphore(5)
+    today  = datetime.now().strftime('%Y-%m-%d')
+    cached = _trend_cache.get(symbol)
+    if cached and cached[0] == today:
+        return cached[1]
+    def _fetch():
+        import yfinance as _yf
+        h = _yf.Ticker(symbol).history(period='1y', interval='1d', auto_adjust=True)
+        return [float(c) for c in h['Close'].dropna()]
+    try:
+        async with _sem_iv_rank:
+            closes = await asyncio.wait_for(asyncio.to_thread(_fetch), timeout=25)
+    except Exception:
+        return None
+    if not closes or len(closes) < 60:
+        _trend_cache[symbol] = (today, None)
+        return None
+    sma_days = max(1, int(_cfg.get('trend_sma_days', 50)))
+    window   = closes[-sma_days:]
+    ctx = {
+        'price':    closes[-1],
+        'sma':      sum(window) / len(window),
+        'low_52w':  min(closes),
+        'high_52w': max(closes),
+    }
+    _trend_cache[symbol] = (today, ctx)
+    return ctx
+
+
+async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = False, iv_spike: bool = False, _ftrack=None):
     """Berechnet Bull-Put-Spread. Gibt Signal-Dict zurück oder None."""
+    _f = (lambda g: _ftrack(g, symbol)) if _ftrack else (lambda g: None)
     try:
         # ── 1. Expiry-Auswahl aus IB Strike-Map ──────────────────────────────
         if symbol not in _strike_map or not _strike_map[symbol].get('expirations'):
             log(f"   [{symbol}] ✗ Keine IB Strike-Map — überspringe")
+            _f('keine_strikes')
             return None
 
         map_entry = _strike_map[symbol]
@@ -1233,6 +2047,7 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
         if not valid:
             candidates = [(e, d) for e, d in dte_map if d >= 21]
             if not candidates:
+                _f('dte')
                 return None
             expiry_ib_str = min(candidates, key=lambda x: abs(x[1] - MIN_DTE))[0]
         else:
@@ -1246,6 +2061,7 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
         if hard_block:
             log(f"   [{symbol}] 🚫 Earnings-HardBlock: {conflict_reason} — überspringe")
             _shadow_partial(symbol, preis, iv, 'earnings', conflict_reason, expiry=expiry_yf)
+            _f('earnings_hard')
             return None
         if earn_penalty > 0:
             log(f"   [{symbol}] ⚠️  Earnings-Penalty: {conflict_reason} → Score -{earn_penalty:.2f}")
@@ -1256,6 +2072,7 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
         valid_short = [s for s in ib_strikes if s < preis]
         if not valid_short:
             log(f"   [{symbol}] ✗ Keine OTM Strikes in IB Strike-Map — überspringe")
+            _f('kein_otm_strike')
             return None
         short_strike = _round_to_standard_strike(
             min(valid_short, key=lambda s: abs(s - target)), preis
@@ -1263,6 +2080,7 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
 
         # ── 4. IB Marktdaten für Short-Put (Bid/Ask) ─────────────────────────
         if not (ib and ib.isConnected()):
+            _f('nicht_verbunden')
             return None
         global _sem_ib_mktdata
         if _sem_ib_mktdata is None:
@@ -1291,6 +2109,7 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
 
         if t_scan is None:
             log(f"   [{symbol}] ✗ Short-Put nicht qualifizierbar — überspringe")
+            _f('kein_short')
             return None
 
         _sb = t_scan.bid if (t_scan.bid and not math.isnan(t_scan.bid) and t_scan.bid > 0) else 0.0
@@ -1307,6 +2126,7 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
         if _sb == 0 and _sa == 0:
             log(f"   [{symbol}] ✗ Kein Bid/Ask von IB — überspringe")
             _shadow_partial(symbol, preis, iv, 'liquidity', "Kein IB-Bid/Ask", short_strike=short_strike)
+            _f('kein_bid_ask')
             return None
         if _sb > 0 and _sa > 0:
             _ba_pct = (_sa - _sb) / ((_sb + _sa) / 2)
@@ -1315,6 +2135,7 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
                 _shadow_partial(symbol, preis, iv, 'liquidity',
                                 f"BidAskSpread={_ba_pct:.1%} > {MAX_BID_ASK_SPREAD:.1%}",
                                 short_strike=short_strike)
+                _f('liquidity')
                 return None
             _liquidity_score = max(0.1, 1.0 - _ba_pct * 3)
         else:
@@ -1325,6 +2146,7 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
         if not bid > 0:
             log(f"   [{symbol}] ✗ Kein IB-Bid für Short-Put — überspringe")
             _shadow_partial(symbol, preis, iv, 'no_live_data', "Kein IB-Bid", short_strike=short_strike)
+            _f('kein_live_bid')
             return None
         praemie        = bid
         praemie_quelle = "IB (Bid)"
@@ -1341,22 +2163,49 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
             long_strike = short_strike - SPREAD_MIN
         breite = short_strike - long_strike
 
+        # ── Long-Put Ask holen → echter Netto-Credit (Short-Bid minus Long-Ask) ──
+        _long_ask_net = 0.0
+        try:
+            _l_con_net = Option(symbol, expiry_ib_str, long_strike, 'P', 'SMART')
+            await ib.qualifyContractsAsync(_l_con_net)
+            if _l_con_net.conId > 0:
+                async with _sem_ib_mktdata:
+                    _t_long = ib.reqMktData(_l_con_net, '', False, False)
+                    await _wait_tickers([_t_long], timeout=5.0)
+                    _la = _t_long.ask if (_t_long.ask and not math.isnan(_t_long.ask) and _t_long.ask > 0) else 0.0
+                    if _la == 0.0:
+                        _la = _t_long.bid if (_t_long.bid and not math.isnan(_t_long.bid) and _t_long.bid > 0) else 0.0
+                    try:
+                        ib.cancelMktData(_t_long)
+                    except Exception:
+                        pass
+                _long_ask_net = _la
+        except Exception:
+            pass
+
+        if _long_ask_net > 0:
+            praemie        = max(_sb - _long_ask_net, 0.01)
+            praemie_quelle = "IB (Net-Bid)"
+
         # ── IB Combo/Bag Pricing (verbessert Prämie von IB-Bid zu Netto-Credit) ─
         try:
             s_con = Option(symbol, expiry_ib_str, short_strike, 'P', 'SMART')
             l_con = Option(symbol, expiry_ib_str, long_strike,  'P', 'SMART')
             await ib.qualifyContractsAsync(s_con, l_con)
             if s_con.conId > 0 and l_con.conId > 0:
+                # Kauf-Konvention: BUY short / SELL long → Combo-Wert positiv (= Credit).
+                # Vorher (SELL/BUY) war der Combo-Preis negativ und der `> 0`-Check
+                # hat die IB-Combo-Quote immer verworfen.
                 combo_bag = Bag(
                     symbol=symbol, exchange='SMART', currency='USD',
                     comboLegs=[
-                        ComboLeg(conId=s_con.conId, ratio=1, action='SELL', exchange='SMART'),
-                        ComboLeg(conId=l_con.conId, ratio=1, action='BUY',  exchange='SMART'),
+                        ComboLeg(conId=s_con.conId, ratio=1, action='BUY',  exchange='SMART'),
+                        ComboLeg(conId=l_con.conId, ratio=1, action='SELL', exchange='SMART'),
                     ]
                 )
                 async with _sem_ib_mktdata:
                     t_combo = ib.reqMktData(combo_bag, '', False, False)
-                    await asyncio.sleep(5)
+                    await _wait_tickers([t_combo], timeout=5.0)
                     combo_bid = t_combo.bid if (t_combo.bid and not math.isnan(t_combo.bid)) else None
                     try: ib.cancelMktData(t_combo)
                     except Exception: pass
@@ -1371,6 +2220,7 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
             log(f"   [{symbol}] ✗ Keine Live-/Delayed-Daten verfügbar — Symbol übersprungen")
             _shadow_partial(symbol, preis, iv, 'no_live_data', "Keine verwertbaren Marktdaten",
                             short_strike=short_strike)
+            _f('kein_live_data')
             return None
 
         credit    = praemie * 100
@@ -1392,17 +2242,39 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
             log(f"   [{symbol}] ✗ P(Win)={prob_otm:.1%} > {MAX_PROBABILITY:.0%} — Credit zu klein, überspringe")
             _shadow_partial(symbol, preis, iv, 'prob_otm', f"P(Win)={prob_otm:.1%}>{MAX_PROBABILITY:.0%}",
                             short_strike=short_strike)
+            _f('prob_otm')
             return None
         if prob_max_loss > MAX_LOSS_PROB:
             log(f"   [{symbol}] ✗ P(MaxVerlust)={prob_max_loss:.1%} > {MAX_LOSS_PROB:.0%} — Totalverlustrisiko zu hoch")
             _shadow_partial(symbol, preis, iv, 'prob_max_loss', f"P(MaxL)={prob_max_loss:.1%}>{MAX_LOSS_PROB:.0%}",
                             short_strike=short_strike)
+            _f('prob_max_loss')
             return None
         if ev_ratio < MIN_EV_RATIO:
             log(f"   [{symbol}] ✗ EV-Ratio={ev_ratio:.3f} < {MIN_EV_RATIO} — kein statistischer Vorteil")
             _shadow_partial(symbol, preis, iv, 'ev_ratio', f"EV-Ratio={ev_ratio:.3f}<{MIN_EV_RATIO}",
                             short_strike=short_strike)
+            _f('ev_ratio')
             return None
+
+        # ── Trend-/Lokationsfilter ───────────────────────────────────────────
+        # Ein Bull Put ist bullisch/neutral. Unter einer fallenden Aktie nahe ihrem
+        # 52-Wochen-Tief verkauft man genau in die Bewegung hinein (siehe NFLX 75er
+        # Short-Put). Hard-Block nur im klaren Fall: Kurs unter SMA UND nahe Jahres-Tief.
+        if bool(_cfg.get('trend_filter', True)):
+            _tctx = await _get_trend_context(symbol)
+            if _tctx and _tctx.get('sma'):
+                _buf       = float(_cfg.get('trend_low_buffer_pct', 0.05))
+                _below_sma = preis < _tctx['sma']
+                _near_low  = preis <= _tctx['low_52w'] * (1.0 + _buf)
+                if _below_sma and _near_low:
+                    log(f"   [{symbol}] ✗ Trend-Gate: Kurs ${preis:.2f} < SMA{int(_cfg.get('trend_sma_days', 50))} "
+                        f"${_tctx['sma']:.2f} UND <{(1 + _buf):.0%} über 52W-Tief ${_tctx['low_52w']:.2f} "
+                        f"— Bull Put unter fallender Aktie nahe Tief, übersprungen")
+                    _shadow_partial(symbol, preis, iv, 'trend', 'Abwärtstrend nahe 52W-Tief',
+                                    short_strike=short_strike)
+                    _f('trend')
+                    return None
 
         # ── Deterministischer 4-Komponenten Score ────────────────────────
         _iv_penalty  = IV_SOFT_PENALTY if iv < MIN_VOLA_SOFT else 0.0
@@ -1423,7 +2295,7 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
         decision = 'TRADE' if score >= ENTRY_THRESHOLD else 'WATCH' if score >= WATCH_THRESHOLD else 'SKIP'
 
         # Hard-Gate: Mindest-Credit-Größe (Infrastruktur, kein Score-Thema)
-        credit_ok_hard = credit >= max(breite * 100 * MIN_CREDIT_PERCENT, MIN_CREDIT_ABS)
+        credit_ok_hard = credit >= MIN_CREDIT_ABS
 
         return {
             'symbol':           symbol,
@@ -1497,10 +2369,11 @@ async def get_spread_value(symbol, expiry_yf, short_strike, long_strike, ib=None
             async with _sem_ib_mktdata:
                 t_s = ib.reqMktData(s_contract, '', False, False)
                 t_l = ib.reqMktData(l_contract,  '', False, False)
-                await asyncio.sleep(4)
+                await _wait_tickers([t_s, t_l], timeout=4.0)
                 s_bid = t_s.bid if (t_s.bid and t_s.bid > 0) else None
                 s_ask = t_s.ask if (t_s.ask and t_s.ask > 0) else None
                 l_bid = t_l.bid if (t_l.bid and t_l.bid > 0) else None
+                l_ask = t_l.ask if (t_l.ask and t_l.ask > 0) else None
             try: ib.cancelMktData(t_s)
             except Exception: pass
             try: ib.cancelMktData(t_l)
@@ -1509,10 +2382,14 @@ async def get_spread_value(symbol, expiry_yf, short_strike, long_strike, ib=None
             # Kein Bid = illiquide/wertlos — Ask ist dann oft ein veralteter
             # Stale-Order der den echten Marktwert massiv überschätzt.
             if s_bid is not None:
-                ask = s_ask if s_ask else s_bid + 0.01
-                bid = l_bid if l_bid else 0.0
+                # MID-Bewertung statt Worst-Case (Short-Ask − Long-Bid). Der Worst-Case
+                # explodiert bei weiten Quotes (v.a. direkt nach Open): meldete z.B.
+                # $2.40 statt ~$0.72 → P&L fälschlich tief negativ, Breakeven zündete
+                # nie. Mid-Mid entspricht der IB-Portfolio-Bewertung (unrealizedPNL).
+                s_mid = (s_bid + s_ask) / 2 if s_ask else s_bid
+                l_mid = (l_bid + l_ask) / 2 if (l_bid and l_ask) else (l_bid or l_ask or 0.0)
                 spread_width = short_strike - long_strike
-                return min(max(0.0, ask - bid), spread_width)
+                return min(max(0.0, round(s_mid - l_mid, 2)), spread_width)
             # Kein Bid auf Short-Leg → IB-Daten unzuverlässig → yfinance
         except Exception:
             pass
@@ -1520,191 +2397,274 @@ async def get_spread_value(symbol, expiry_yf, short_strike, long_strike, ib=None
     def _fetch():
         import yfinance as yf
         puts = yf.Ticker(symbol).option_chain(expiry_yf).puts
-        short_ask = puts[puts['strike'] == short_strike]['ask'].values
-        long_bid  = puts[puts['strike'] == long_strike]['bid'].values
-        if not len(short_ask) or not len(long_bid):
+        s_row = puts[puts['strike'] == short_strike]
+        l_row = puts[puts['strike'] == long_strike]
+        if s_row.empty or l_row.empty:
             return None
-        return max(0.0, float(short_ask[0]) - float(long_bid[0]))
+        s_bid = float(s_row['bid'].values[0] or 0)
+        s_ask = float(s_row['ask'].values[0] or 0)
+        l_bid = float(l_row['bid'].values[0] or 0)
+        l_ask = float(l_row['ask'].values[0] or 0)
+        if s_bid <= 0 and s_ask <= 0:
+            return None   # kein valider Marktpreis (Markt geschlossen / yfinance-Cache)
+        # Mid-Bewertung wie im IB-Pfad (Worst-Case überschätzt bei weiten Quotes massiv)
+        s_mid = (s_bid + s_ask) / 2 if (s_bid > 0 and s_ask > 0) else max(s_bid, s_ask)
+        l_mid = (l_bid + l_ask) / 2 if (l_bid > 0 and l_ask > 0) else max(l_bid, l_ask)
+        return max(0.0, round(s_mid - l_mid, 2))
     try:
         return await asyncio.wait_for(asyncio.to_thread(_fetch), timeout=20)
     except (asyncio.TimeoutError, Exception):
         return None
 
 async def close_spread(ib, symbol, info, reason):
-    """Storniert bestehende Bracket-Orders und platziert einen manuellen Exit (DTE-Exit)."""
+    """Exit-State-Machine: CANCEL → WAIT → GATE → PLACE.
+
+    Kein reqGlobalCancel im Live-Flow (erzeugt Race Conditions).
+    Jede Order wird genau einmal gecancelt — kein Spam.
+    Polling ist read-only — keine weiteren Cancels während Warten.
+    Hard-Gate vor placeOrder: IB muss wirklich sauber sein.
+    """
+    _BLOCKING  = {'Submitted', 'PreSubmitted', 'PendingSubmit', 'PendingCancel', 'ApiPending'}
+    _TERMINAL  = {'Filled', 'Cancelled', 'ApiCancelled'}
+
+    # ── MARKT-CHECK: vor jeder Cancel/Place-Aktion ──────────────────────────────
+    # Brackets bleiben intakt — keine unnötigen Stornierungen außerhalb der Handelszeiten.
+    if not is_market_open():
+        _secs, _open_et = seconds_until_market_open()
+        info['status']      = 'exit_retry'
+        info['retry_at']    = (datetime.now() + timedelta(seconds=_secs + 30)).timestamp()
+        info['close_reason'] = reason
+        log(f"  ⏸️  [{symbol}] Markt geschlossen — Exit bei Öffnung ({_open_et.strftime('%H:%M ET')})")
+        _save_state()
+        return
+
     try:
-        # Alle offenen Orders für dieses Symbol abräumen bevor neue Exit-Order gesendet wird
-        # (verhindert Error 201 — entgegengesetzte Orders auf selben Contract verboten)
         if ib is not None:
-            log(f"  🧹 [{symbol}] Bereinige offene Orders vor Exit ...")
+            # ── PHASE 1: CANCEL (jede Order genau einmal) ──────────────────────────
+            log(f"  🧹 [{symbol}] Exit-Cancel: storniere aktive Orders ...")
             await ib.reqAllOpenOrdersAsync()
-            await asyncio.sleep(0.5)
+            _cancelled_ids: set = set()
 
-            blocking_statuses = {'Submitted', 'PreSubmitted', 'PendingSubmit'}
-            active_statuses   = blocking_statuses | {'PendingCancel'}
-            cancelled_ids: set = set()
-
-            # Schritt 1: Direkt mit gespeicherten TP/SL-IDs stornieren via ib.client.cancelOrder().
-            # Dieser Low-Level-Aufruf sendet den Cancel direkt an IB ohne ib_insync Trade-Lookup —
-            # funktioniert auch nach Neustart wenn ib.trades() orderId=0 zeigt.
-            for label, stored_oid in [('TP', info.get('tp_order_id', 0)),
-                                       ('SL', info.get('sl_order_id', 0))]:
-                if not stored_oid or stored_oid <= 0:
+            # A: gespeicherte TP/SL-IDs einmalig direkt canceln (mit Pacing)
+            for label, oid in [('TP', info.get('tp_order_id', 0)),
+                                ('SL', info.get('sl_order_id', 0))]:
+                if not oid or oid <= 0 or oid in _cancelled_ids:
                     continue
+                _expected_cancels.add(oid)
                 try:
-                    _expected_cancels.add(stored_oid)
-                    ib.client.cancelOrder(stored_oid, '')
-                    cancelled_ids.add(stored_oid)
-                    log(f"  🗑  [{symbol}] {label}-Order #{stored_oid} storniert (direkt)")
+                    await _ib_cancel_paced(ib, oid)
+                    _cancelled_ids.add(oid)
+                    log(f"  🗑  [{symbol}] {label}-Order #{oid} storniert")
                 except Exception as e:
-                    log(f"  ⚠️  [{symbol}] {label}-Cancel #{stored_oid} fehlgeschlagen: {e}")
+                    log(f"  ⚠️  [{symbol}] {label}-Cancel #{oid}: {e}")
 
-            # Schritt 2: Sweep — weitere aktive Orders mit bekannter orderId stornieren
+            # B: alle sichtbaren blocking + Inactive Orders für dieses Symbol einmalig canceln
             for t in ib.trades():
                 if t.contract.symbol != symbol:
                     continue
-                if t.orderStatus.status not in active_statuses:
+                if t.orderStatus.status not in (_BLOCKING | {'Inactive'}):
                     continue
                 oid = t.order.orderId or 0
-                if oid <= 0 or oid in cancelled_ids:
+                if oid <= 0 or oid in _cancelled_ids:
                     continue
                 _expected_cancels.add(oid)
-                ib.client.cancelOrder(oid, '')
-                cancelled_ids.add(oid)
-                log(f"  🗑  [{symbol}] Order #{oid} storniert (Sweep)")
+                try:
+                    await _ib_cancel_paced(ib, oid)
+                    _cancelled_ids.add(oid)
+                    log(f"  🗑  [{symbol}] Order #{oid} ({t.orderStatus.status}) storniert")
+                except Exception:
+                    pass
 
-            # Polling-Loop: warten bis IB Cancel wirklich bestätigt — 20 × 0.5s = 10s Timeout.
-            # Frische reqAllOpenOrdersAsync()-Antwort verwenden (NICHT ib.trades()-Cache).
-            # orderId=0-Orders (aus alter Session) werden EINGESCHLOSSEN — kein Filter.
+            # ── PHASE 2: WAIT — IB-Server-Sync abwarten ────────────────────────────
+            await asyncio.sleep(2.0)
+
+            # ── PHASE 3: GATE-POLL (read-only) ─────────────────────────────────────
+            # Wartet NUR darauf dass die in Phase 1 gecancelten Order-IDs verschwinden.
+            # Prüft NICHT account-weit (würde bei aktiven Brackets anderer Positionen
+            # nie sauber sein). Wenn nichts gecancelt wurde → sofort weiter.
             cancel_confirmed = False
-            still_active: list = []
-            for _attempt in range(40):          # 40 × 0.5s = 20s Timeout
-                await asyncio.sleep(0.5)
-                fresh = await ib.reqAllOpenOrdersAsync()
-                still_active = [
-                    t for t in (fresh if fresh else ib.openTrades())
-                    if t.contract.symbol == symbol
-                    and t.orderStatus.status in blocking_statuses
-                ]
-                if not still_active:
-                    cancel_confirmed = True
-                    break
-                # Erneut stornieren falls noch offen
-                for t in still_active:
-                    oid = t.order.orderId or 0
-                    if oid > 0 and oid not in cancelled_ids:
-                        _expected_cancels.add(oid)
-                        ib.client.cancelOrder(oid, '')
-                        cancelled_ids.add(oid)
-                # Alle 2 Sekunden: gespeicherte TP/SL-IDs nochmals direkt senden
-                if _attempt % 4 == 1:
-                    for _, stored_oid in [('TP', info.get('tp_order_id', 0)),
-                                          ('SL', info.get('sl_order_id', 0))]:
-                        if stored_oid and stored_oid > 0:
-                            ib.client.cancelOrder(stored_oid, '')
-
-            if not cancel_confirmed:
-                # Reconciliation: lokaler Cache kann veraltet sein — IB-Server-Wahrheit prüfen.
-                # Manchmal bestätigt IB serversseitig einen Cancel, aber ib_insync hat es noch
-                # nicht verarbeitet. 2s extra warten und nochmals frisch abfragen.
-                log(f"  🔄 [{symbol}] Timeout (20s) — Reconciliation-Check (5s Extra-Puffer) ...")
-                info['status'] = 'recovery_pending'
-                await asyncio.sleep(5.0)
-                fresh_recon = await ib.reqAllOpenOrdersAsync()
-                recon_active = [
-                    t for t in (fresh_recon if fresh_recon else ib.openTrades())
-                    if t.contract.symbol == symbol
-                    and t.orderStatus.status in blocking_statuses
-                ]
-                # Position-Check: Nettoposition = 0 → nur verwaiste Orders, kein echtes Risiko mehr
-                if recon_active:
-                    _sym_opts = [p for p in ib.portfolio()
-                                 if p.contract.symbol == symbol
-                                 and p.contract.secType == 'OPT'
-                                 and p.position != 0]
-                    if not _sym_opts:
-                        log(f"  ✅ [{symbol}] Nettoposition = 0 — verwaiste Orders werden bereinigt")
-                        for _t in recon_active:
-                            _oid = _t.order.orderId or 0
-                            if _oid > 0:
-                                try:
-                                    ib.client.cancelOrder(_oid, '')
-                                except Exception:
-                                    pass
+            if not _cancelled_ids:
+                cancel_confirmed = True  # nichts gecancelt → kein Warten nötig
+            else:
+                for _attempt in range(40):  # 40 × 0.5s = 20s Timeout
+                    await asyncio.sleep(0.5)
+                    fresh = await ib.reqAllOpenOrdersAsync()
+                    _all_active_oids = {
+                        t.order.orderId
+                        for t in (fresh if fresh is not None else ib.openTrades())
+                        if t.orderStatus.status in _BLOCKING
+                    }
+                    # Nur Server-bestätigte aktive Orders blockieren — Inactive Orders
+                    # die bereits gecancelt wurden tauchen nicht mehr in reqAllOpenOrders
+                    # auf und sind IB-seitig erledigt (lokaler Cache hinkt nach).
+                    _still_blocking = _cancelled_ids & _all_active_oids
+                    if not _still_blocking:
                         cancel_confirmed = True
-                        recon_active = []
-                if recon_active:
-                    remaining_ids = [t.order.orderId or getattr(t.order, 'permId', '?')
-                                     for t in recon_active]
-                    log(f"  🔁 [{symbol}] Reconciliation: {len(recon_active)} Order(s) noch aktiv {remaining_ids}"
-                        f" — Hard-Sweep + 5s Extra-Wartezeit ...")
-                    # Hard-Sweep: ALLE aktiven Orders für dieses Symbol nochmals korrekt stornieren
-                    for t in recon_active:
-                        oid = t.order.orderId or 0
-                        if oid > 0:
-                            _expected_cancels.add(oid)
-                            try:
-                                ib.client.cancelOrder(oid, '')
-                            except Exception:
-                                pass
-                    # Gespeicherte TP/SL nochmals direkt
-                    for _, stored_oid in [('TP', info.get('tp_order_id', 0)),
-                                          ('SL', info.get('sl_order_id', 0))]:
-                        if stored_oid and stored_oid > 0:
-                            _expected_cancels.add(stored_oid)
-                            try:
-                                ib.client.cancelOrder(stored_oid, '')
-                            except Exception:
-                                pass
+                        break
+                    if _attempt % 6 == 0:
+                        log(f"  ⏳ [{symbol}] Warte auf Cancel-Bestätigung ({_attempt+1}/40): {_still_blocking}")
+
+                if not cancel_confirmed:
+                    log(f"  🔄 [{symbol}] Timeout (20s) — 5s Extra-Puffer ...")
                     await asyncio.sleep(5.0)
-                    final_check = await ib.reqAllOpenOrdersAsync()
-                    final_active = [
-                        t for t in (final_check if final_check else ib.openTrades())
-                        if t.contract.symbol == symbol
-                        and t.orderStatus.status in blocking_statuses
-                    ]
-                    if final_active:
-                        final_ids = [t.order.orderId or getattr(t.order, 'permId', '?')
-                                     for t in final_active]
-                        log(f"  ❌ [{symbol}] Hard-Sweep fehlgeschlagen: {len(final_active)} Orders "
-                            f"noch aktiv {final_ids} — EXIT_RETRY in 60s. Bitte ggf. in TWS prüfen!")
-                        retry_ts = (datetime.now() + timedelta(seconds=60)).timestamp()
+                    _final_fresh = await ib.reqAllOpenOrdersAsync()
+                    _final_oids = {
+                        t.order.orderId
+                        for t in (_final_fresh if _final_fresh is not None else ib.openTrades())
+                        if t.orderStatus.status in _BLOCKING
+                    }
+                    _still = _cancelled_ids & _final_oids
+                    if _still:
+                        _delay = _exit_retry_delay(info)
+                        log(f"  ❌ [{symbol}] Cancel nicht bestätigt nach 25s: {_still} — "
+                            f"EXIT_RETRY in {_delay}s (Versuch #{info.get('retry_count', 1)})")
                         info['status']   = 'exit_retry'
-                        info['retry_at'] = retry_ts
+                        info['retry_at'] = (datetime.now() + timedelta(seconds=_delay)).timestamp()
+                        _save_state()
                         return
-                log(f"  ✅ [{symbol}] Reconciliation: Orders serversseitig bestätigt (lokaler Cache war veraltet)")
-                cancel_confirmed = True
+                    cancel_confirmed = True
 
-            await asyncio.sleep(1.5)    # Extra-Puffer: IB-interne Propagierung abwarten
-            log(f"  ✅ [{symbol}] Alle alten Orders storniert — sende Exit-Order")
+            # ── PRE-FLIGHT: IB Combo-Order-Limit prüfen ────────────────────────────
+            # IB erlaubt max. ~10 aktive Combo/BAG-Orders account-weit.
+            # Bracket-Orders anderer Positionen zählen mit → Limit kann überschritten sein.
+            await ib.reqAllOpenOrdersAsync()
+            await asyncio.sleep(0.3)
+            _active_combos = [
+                t for t in ib.openTrades()
+                if t.contract.secType == 'BAG'
+                and t.orderStatus.status in _BLOCKING
+            ]
+            _IB_COMBO_LIMIT = 7  # konservativ: IB-Limit scheint bei 8 zu liegen, 1 Slot für unsere Order
+            if len(_active_combos) >= _IB_COMBO_LIMIT:
+                _delay = _exit_retry_delay(info)
+                log(f"  ⏳ [{symbol}] IB-Combo-Limit: {len(_active_combos)}/{_IB_COMBO_LIMIT} "
+                    f"aktive BAG-Orders — EXIT_RETRY in {_delay}s (warte bis andere Orders füllen/canceln)")
+                info['status']   = 'exit_retry'
+                info['retry_at'] = (datetime.now() + timedelta(seconds=_delay)).timestamp()
+                _save_state()
+                return
 
+            log(f"  ✅ [{symbol}] IB clean ({len(_active_combos)} aktive BAGs) — sende Exit-Order")
+
+        # ── PHASE 4: PLACE ──────────────────────────────────────────────────────
+        # Legs in IBKR-Kauf-Konvention (BUY short / SELL long) — eine BUY-Order auf
+        # diese Combo führt die Legs exakt aus: BUY short_put (deckt Short) +
+        # SELL long_put (schließt Long) = Spread-Close zum positiven Debit.
+        _sc = info.get('short_conid')
+        _lc = info.get('long_conid')
+        if not _sc or not _lc:
+            log(f"  🚫 [{symbol}] Exit abgebrochen — ConIds fehlen (short={_sc}, long={_lc})")
+            info['status'] = 'error'
+            _save_state()
+            return
         bag = Bag(
             symbol=symbol, exchange='SMART', currency='USD',
             comboLegs=[
-                ComboLeg(conId=info['short_conid'], ratio=1, action='BUY',  exchange='SMART'),
-                ComboLeg(conId=info['long_conid'],  ratio=1, action='SELL', exchange='SMART'),
+                ComboLeg(conId=_sc, ratio=1, action='BUY',  exchange='SMART'),
+                ComboLeg(conId=_lc, ratio=1, action='SELL', exchange='SMART'),
             ]
         )
-        entry = info['entry_per_share']
+        entry = info.get('entry_per_share', 0)
+        info['close_reason'] = reason
+
         info['status'] = 'closing'
+        info['close_initiated_at'] = datetime.now().timestamp()
 
-        # Weicher Exit: 60% des Entry-Credits als Limit — GTC wartet auf Füllung
-        close_limit = round(entry * 0.60, 2)
-        icon, label = '⏰', f'21-DTE-EXIT (soft) @ ${close_limit:.2f} GTC'
-        order = LimitOrder('BUY', 1, close_limit, tif='GTC')
-
-        order.smartComboRoutingParams = [TagValue('NonGuaranteed', '1')]
-        order.account = _cfg.get('ib_account', '')
-        trade = ib.placeOrder(bag, order)
-        log(f"  {icon} [{symbol}] EXIT {label} | Order ID: {trade.order.orderId}")
+        _cur_exit = await get_spread_value(
+            symbol, info.get('expiry_yf', ''),
+            info.get('short_strike', 0), info.get('long_strike', 0), ib)
+        _spread_width = abs(info.get('short_strike', 0) - info.get('long_strike', 0))
+        if _cur_exit and _cur_exit >= 0.02:
+            close_limit = round(_cur_exit * 2.0, 2)
+            src = f'live ${_cur_exit*100:.0f}¢ ×2 (sofort-Fill)'
+        elif entry and entry >= 0.10:
+            # Fallback: entry×2 — aber mindestens 90% der Spread-Breite damit der
+            # Exit auch bei tief ITM-Position (Spread am Maximum) noch füllen kann.
+            entry_based = round(entry * 2.0, 2)
+            width_floor  = round(_spread_width * 0.90, 2) if _spread_width > 0 else 0
+            close_limit  = max(entry_based, width_floor)
+            src = f'entry×2={entry_based:.2f} / width-floor={width_floor:.2f} → ${close_limit:.2f}'
+        elif _spread_width > 0:
+            close_limit = round(_spread_width * 0.90, 2)
+            src = f'spread-width fallback (90% von ${_spread_width:.0f})'
+        else:
+            close_limit = 5.00
+            src = 'absolute fallback'
+        close_limit = max(close_limit, 0.05)
+        _n_close = max(1, int(info.get('n_contracts', 1)))
+        order = LimitOrder('BUY', _n_close, close_limit, tif='DAY')
+        order.account = ACCOUNT_ID or _cfg.get('ib_account', '')
+        if _ibq is not None:
+            trade = await _ibq.place(ib, bag, order)
+        else:
+            trade = ib.placeOrder(bag, order)
+        info['exit_order_id'] = trade.order.orderId
+        log(f"  ⏰ [{symbol}] EXIT {reason} @ ${close_limit:.2f} DAY ({src}) | Order #{trade.order.orderId}")
     except Exception as e:
         import traceback
         log(f"  ❌ [{symbol}] Exit-Fehler: {e}\n{traceback.format_exc()}")
 
+async def _process_close_commands(ib):
+    """Verarbeitet manuelle Exit-Befehle die das Frontend in close_commands.json schreibt."""
+    if not os.path.exists(_CLOSE_CMD_FILE):
+        return
+    try:
+        with open(_CLOSE_CMD_FILE) as f:
+            cmds = json.load(f)
+        if not cmds:
+            return
+        os.remove(_CLOSE_CMD_FILE)   # sofort löschen → kein Doppel-Exit
+        for sym in cmds:
+            info = _bot_trades.get(sym)
+            if info and info.get('status') in ('open', 'error', 'exit_retry'):
+                log(f"  🖱️  [{sym}] Manueller Exit via Frontend (Status: {info.get('status')})")
+                info['status'] = 'open'   # Reset damit close_spread() durchläuft
+                info.pop('retry_count', None)
+                async with _sym_lock(sym):
+                    await close_spread(ib, sym, info, 'MANUAL_EXIT')
+            elif info and info.get('status') == 'closing':
+                log(f"  ⚠️  [{sym}] Manueller Exit: Position schließt bereits ...")
+            elif info:
+                log(f"  ⚠️  [{sym}] Manueller Exit ignoriert — Status: {info.get('status')}")
+    except Exception as e:
+        log(f"  ⚠️  Close-Command Fehler: {e}")
+
 async def monitor_exits(ib=None):
     """DTE-Exit und Breakeven-Update. TP/SL werden von IBKR-Bracket-Orders verwaltet."""
+    if ib:
+        await _process_close_commands(ib)
     if not _bot_trades:
         return
+
+    # IB-Abgleich: Positionen die manuell in CapTrader geschlossen wurden entfernen.
+    # SCHUTZ gegen transiente Leer-Snapshots (Reconnect/Subscription-Hickup):
+    # frische Server-Abfrage + Löschung erst nach 2 aufeinanderfolgenden Leer-Treffern.
+    if ib is not None:
+        try:
+            _fresh_pos = await ib.reqPositionsAsync()
+            _ib_syms = {p.contract.symbol for p in (_fresh_pos or [])
+                        if p.contract.secType == 'OPT' and p.position != 0}
+            _ib_order_syms = {t.contract.symbol for t in ib.openTrades()
+                              if t.contract.secType in ('OPT', 'BAG')}
+            _active_statuses = ('open', 'exit_retry', 'error')
+            _removed = []
+            for _sym, _info in list(_bot_trades.items()):
+                if _info.get('status') in _active_statuses:
+                    if _sym not in _ib_syms and _sym not in _ib_order_syms:
+                        _ghost_strikes[_sym] = _ghost_strikes.get(_sym, 0) + 1
+                        if _ghost_strikes[_sym] >= 2:
+                            _bot_trades.pop(_sym, None)
+                            _ghost_strikes.pop(_sym, None)
+                            _removed.append(_sym)
+                        else:
+                            log(f"  👻 [{_sym}] Kein IB-Pendant gefunden — warte auf Bestätigung (1/2)")
+                    else:
+                        _ghost_strikes.pop(_sym, None)
+            if _removed:
+                _save_state()
+                log(f"  🧹 IB-Abgleich: {_removed} manuell geschlossen — aus State entfernt")
+        except Exception:
+            pass
     for symbol, info in list(_bot_trades.items()):
         # EXIT_RETRY: Exit-Order wurde abgelehnt — nach 60s Cooldown erneut versuchen
         if info.get('status') == 'exit_retry':
@@ -1715,10 +2675,64 @@ async def monitor_exits(ib=None):
             if remaining > 0:
                 log(f"  ⏳ [{symbol}] EXIT_RETRY: Warte noch {remaining}s bis Retry")
                 continue
-            log(f"  🔁 [{symbol}] EXIT_RETRY: Cooldown abgelaufen — erneuter Schließ-Versuch")
+            # Self-Healing: TP-Exit wegen $0-Daten (Markt geschlossen) → zurück auf 'open'
+            if info.get('close_reason') == 'TP_HIT':
+                _entry_h = info.get('entry_per_share', 0)
+                _tp_h    = round(_entry_h * (1 - TAKE_PROFIT_PCT), 2)
+                _cur_h   = await get_spread_value(
+                    symbol, info.get('expiry_yf',''), info.get('short_strike',0),
+                    info.get('long_strike',0), ib)
+                if _cur_h is None or _cur_h < 0.02 or _cur_h > _tp_h:
+                    log(f"  🔄 [{symbol}] EXIT_RETRY-Reset: TP-Trigger war ungültig "
+                        f"(Markt war geschlossen) — zurück auf 'open'")
+                    info['status']       = 'open'
+                    info['close_reason'] = ''
+                    info.pop('tp_hit', None)
+                    info.pop('retry_count', None)
+                    _save_state()
+                    continue
+            # Dead-State: nach 5 erfolglosen Versuchen manuellen Eingriff verlangen.
+            # Verhindert Endlos-Loop der das IB-Combo-Limit dauerhaft blockiert.
+            if info.get('retry_count', 0) > len(_EXIT_RETRY_BACKOFF):
+                log(f"  🛑 [{symbol}] EXIT_RETRY: {info['retry_count']} Versuche alle fehlgeschlagen "
+                    f"— manueller Eingriff erforderlich! Position in CapTrader prüfen und schließen.")
+                info['status'] = 'error'
+                _save_state()
+                continue
+            log(f"  🔁 [{symbol}] EXIT_RETRY: Cooldown abgelaufen — erneuter Schließ-Versuch "
+                f"(#{info.get('retry_count', 0) + 1}/{len(_EXIT_RETRY_BACKOFF)})")
             info['status'] = 'closing'   # kurz auf 'closing' für close_spread
             async with _sym_lock(symbol):
                 await close_spread(ib, symbol, info, 'RETRY_EXIT')
+            continue
+
+        # ENTRY_RETRY: Entry-Order wurde abgelehnt — nach Delay Symbol freigeben, Scanner retried
+        if info.get('status') == 'entry_retry':
+            retry_at = info.get('entry_retry_at', 0)
+            if datetime.now().timestamp() >= retry_at:
+                _rc = info.get('entry_retry_count', 1)
+                log(f"  🔁 [{symbol}] ENTRY_RETRY {_rc}/3 — Symbol freigegeben, Scanner versucht erneut")
+                _bot_trades.pop(symbol, None)
+                _save_state()
+            continue
+
+        # Stale-Closing: Exit-Order hängt >20 Min ohne Fill → stornieren und sofort neu
+        if info.get('status') == 'closing' and ib and is_market_open():
+            initiated = info.get('close_initiated_at', 0)
+            if initiated and (datetime.now().timestamp() - initiated) > 1200:
+                stale_oid = info.get('exit_order_id', 0)
+                if stale_oid:
+                    try:
+                        _expected_cancels.add(stale_oid)
+                        ib.client.cancelOrder(stale_oid, '')
+                    except Exception:
+                        pass
+                info['status']   = 'exit_retry'
+                info['retry_at'] = datetime.now().timestamp()  # sofort
+                info.pop('close_initiated_at', None)
+                info.pop('exit_order_id', None)
+                _save_state()
+                log(f"  🔄 [{symbol}] Stale Exit-Order #{stale_oid} >20min ohne Fill — sofort neu")
             continue
 
         if info.get('status') != 'open':
@@ -1744,8 +2758,26 @@ async def monitor_exits(ib=None):
         if not info.get('expiry_yf'):
             continue
 
-        # 21-DTE-Exit: nur schließen wenn Kurs nah am Short Strike (Gamma-Gefahr)
         dte_remaining = (datetime.strptime(info['expiry_yf'], '%Y-%m-%d') - datetime.now()).days
+
+        # Bereits abgelaufen (DTE < 0): OTM verfallen → History schreiben, aus State löschen
+        if dte_remaining < 0:
+            log(f"  🗑️  [{symbol}] Verfallen am {info['expiry_yf']} (OTM) — schreibe History, entferne State")
+            async with _sym_lock(symbol):
+                info['status'] = 'expired_otm'
+                _append_history(symbol, info, exit_per_share=0.0)
+                _bot_trades.pop(symbol, None)
+                _save_state()
+            continue
+
+        # 0-DTE-Exit: immer schließen am Verfallstag (Assignment-Risiko)
+        if dte_remaining == 0:
+            log(f"  ⏰ [{symbol}] 0-DTE — Verfallstag, schließe Position (Assignment-Risiko)")
+            async with _sym_lock(symbol):
+                await close_spread(ib, symbol, info, 'EXPIRY_EXIT')
+            continue
+
+        # 21-DTE-Exit: nur schließen wenn Kurs nah am Short Strike (Gamma-Gefahr)
         if dte_remaining <= DTE_EXIT:
             preis, _ = await get_market_data(symbol)
             if preis is not None and info.get('short_strike'):
@@ -1760,27 +2792,82 @@ async def monitor_exits(ib=None):
                     log(f"  ✅ [{symbol}] 21-DTE erreicht — Puffer {puffer:.1%} > {BUFFER_MIN_PCT:.0%} "
                         f"— tief OTM, verfallen lassen")
 
-        # P&L abrufen für Logging und Breakeven-Management
+        # ── Anzeige-P&L aus ib.portfolio() (gleicher Wert wie CapTrader) ────────────
+        # Vor dem Entry-Check — IB liefert unrealizedPNL unabhängig vom eigenen Einstiegspreis.
+        _pnl_display = None
+        if ib is not None:
+            try:
+                expiry_ib_pfx = info.get('expiry_yf', '').replace('-', '')
+                _pf = ib.portfolio()
+                _legs = [p for p in _pf
+                         if p.contract.symbol == symbol
+                         and p.contract.secType == 'OPT'
+                         and p.contract.right == 'P'
+                         and p.contract.lastTradeDateOrContractMonth.startswith(expiry_ib_pfx)
+                         and (abs(p.contract.strike - info['short_strike']) < 0.5
+                              or abs(p.contract.strike - info['long_strike']) < 0.5)
+                         and p.unrealizedPNL is not None
+                         and not math.isnan(p.unrealizedPNL)]
+                if len(_legs) >= 2:
+                    _pnl_display = round(sum(p.unrealizedPNL for p in _legs), 2)
+            except Exception:
+                pass
+
+        entry = info.get('entry_per_share', 0)
+        if not entry or entry <= 0:
+            log(f"  ⚠️  [{symbol}] Einstiegspreis nicht bekannt — TP/SL-Monitoring deaktiviert "
+                f"(Bot-Neustart während offener Position?)")
+            if _pnl_display is not None:
+                info['unrealized_pnl'] = round(_pnl_display, 2)
+                log(f"  📊 [{symbol}] IB-P&L direkt aus Portfolio: ${_pnl_display:+.0f}")
+            continue
+
+        # ── Aktueller Spread-Preis aus Einzel-Legs (immer frisch, nie eingefroren) ──
+        # IB berechnet Combo-Preise aus dem letzten Combo-Trade — der kann stundenlang
+        # eingefroren sein. Einzel-Legs liefern immer echte Live-Bid/Ask-Kurse.
         current = await get_spread_value(
             symbol, info['expiry_yf'], info['short_strike'], info['long_strike'], ib
         )
         if current is None:
-            continue
-        current = max(0.0, current)   # IB/yfinance kann negative Werte liefern wenn long > short
+            if _pnl_display is not None:
+                # Fallback: Spread-Wert aus IB-Portfolio-P&L rekonstruieren, damit
+                # Breakeven-Check und P&L-% auch ohne Live-Options-Quote weiterlaufen.
+                # (min. 0.02, damit der Stale-Daten-Check darunter nicht fälschlich greift)
+                _n_fb     = max(1, info.get('n_contracts', 1))
+                _entry_fb = info.get('entry_per_share', 0) or 0
+                if _entry_fb > 0:
+                    current = max(0.02, round(_entry_fb - _pnl_display / (100 * _n_fb), 2))
+                    log(f"  📊 [{symbol}] Kein Live-Preis — nutze IB-P&L (${_pnl_display:+.0f}) "
+                        f"→ Spread-Wert ~${current:.2f}")
+                else:
+                    info['unrealized_pnl'] = round(_pnl_display, 2)
+                    _save_state()
+                    log(f"  📊 [{symbol}] Kein Live-Preis — IB-P&L aus Portfolio: ${_pnl_display:+.0f}")
+                    continue
+            else:
+                log(f"  ⚠️  [{symbol}] Kein Marktpreis verfügbar — überspringe")
+                continue
+        current = max(0.0, current)
 
-        entry = info['entry_per_share']
-        if not entry or entry <= 0:
-            log(f"  ⚠️  [{symbol}] Einstiegspreis nicht bekannt — P&L-Anzeige deaktiviert "
-                f"(Bot-Neustart während offener Position?)")
+        n_contracts = max(1, info.get('n_contracts', 1))
+        pnl_per_ctr = round((entry - current) * 100, 2)   # 1 Kontrakt, preis-basiert
+        # Daten-Qualitätsprüfung: current < $0.02 bedeutet Markt geschlossen oder stale Daten
+        # (ein aktiver Options-Spread kann nicht legitim $0 wert sein wenn DTE > 0)
+        if current < 0.02:
+            log(f"  ⏸  [{symbol}] Marktpreis ${current*100:.1f}¢ — kein valider Kurs "
+                f"(Markt geschlossen?), überspringe TP/SL-Check")
+            if _pnl_display is not None:
+                info['unrealized_pnl'] = round(_pnl_display, 2)
             continue
 
-        pnl_share  = entry - current
-        pnl_dollar = pnl_share * 100
-        pnl_pct    = (pnl_share / entry * 100) if entry > 0 else 0
+        pnl_dollar  = _pnl_display if _pnl_display is not None \
+                      else round(pnl_per_ctr * n_contracts, 2)
+        pnl_share   = pnl_per_ctr / 100
+        pnl_pct     = (pnl_per_ctr / (entry * 100) * 100) if entry > 0 else 0
 
         # Breakeven: bestehende SL-Order auf Breakeven-Preis modifizieren (Modify, kein Cancel)
-        # Kein Cancel des TP nötig → kein Error 201 (TP-Leg BUY long_put ≠ BE-SL SELL long_put
-        # tritt nur auf wenn neues Bag mit umgekehrten Legs platziert wird)
+        # Bei +25% Profit wird der Stop-Trigger von SL-Ziel auf Entry+2% gezogen →
+        # Position kann ab dann (fast) nicht mehr im Verlust schließen.
         if pnl_share >= entry * BREAKEVEN_TRIGGER_PCT and not info.get('at_breakeven'):
             async with _sym_lock(symbol):
                 if info.get('at_breakeven'):     # double-check nach Lock-Erwerb
@@ -1791,17 +2878,23 @@ async def monitor_exits(ib=None):
                     sl_order_id = info.get('sl_order_id', 0)
                     sl_modified = False
 
-                    # Primär: bestehende SL-Order auf Breakeven-Preis modifizieren (kein Cancel nötig)
+                    # Primär: bestehende SL-Order auf Breakeven modifizieren (kein Cancel nötig)
                     if sl_order_id and ib is not None:
                         await ib.reqAllOpenOrdersAsync()
                         await asyncio.sleep(0.5)
                         for t in ib.openTrades():
                             if t.order.orderId == sl_order_id:
-                                t.order.lmtPrice = be_close
-                                ib.placeOrder(t.contract, t.order)
+                                if (t.order.orderType or '').startswith('STP'):
+                                    t.order.auxPrice = be_close   # Stop-Trigger verschieben
+                                else:
+                                    t.order.lmtPrice = be_close   # Legacy: Limit-SL
+                                if _ibq is not None:
+                                    asyncio.ensure_future(_ibq.place(ib, t.contract, t.order))
+                                else:
+                                    ib.placeOrder(t.contract, t.order)
                                 sl_modified = True
                                 log(f"  🔒 [{symbol}] Breakeven-SL @ ${be_close:.2f} GTC "
-                                    f"(Modify #{sl_order_id}) | P&L: +${pnl_dollar:.0f}")
+                                    f"(Modify #{sl_order_id}, {t.order.orderType}) | P&L: +${pnl_dollar:.0f}")
                                 break
 
                     if not sl_modified:
@@ -1815,8 +2908,9 @@ async def monitor_exits(ib=None):
 
                     _save_state()
 
-        # Unrealized P&L in trade-Info speichern (für Launcher-Anzeige)
+        # Unrealized P&L in trade-Info speichern (für Launcher-Anzeige + Neustart-Persistenz)
         info['unrealized_pnl'] = round(pnl_dollar, 2)
+        _save_state()
 
         # P&L Logging
         be_pct  = BREAKEVEN_TRIGGER_PCT * 100
@@ -1827,6 +2921,29 @@ async def monitor_exits(ib=None):
         log(f"  {arrow} [{symbol}] {pnl_pct:+.1f}% (${pnl_dollar:+.0f})"
             f"  |  TP: +{tp_pct:.0f}%  SL: -{sl_pct:.0f}%{be_flag}"
             f"  |  Entry ${entry*100:.0f} → jetzt ${current*100:.0f}")
+
+        # ── Software-TP/SL Fallback: pro Seite, nur wenn KEINE IB-Order existiert ──
+        # Betrifft Legacy-Positionen oder wenn ein Bracket-Kind abgelehnt wurde.
+        # Hat eine Seite eine aktive IB-Order, greift dort _on_order_status — nie doppelt.
+        if ib is not None:
+            tp_close_price = round(entry * (1 - TAKE_PROFIT_PCT), 2)
+            sl_close_price = round(entry * STOP_LOSS_MULT, 2)
+            if not info.get('tp_order_id') and current <= tp_close_price and not info.get('tp_hit'):
+                log(f"  🎯 [{symbol}] Software-TP (kein Bracket): "
+                    f"${current*100:.0f}¢ ≤ ${tp_close_price*100:.0f}¢ — schließe Position")
+                async with _sym_lock(symbol):
+                    info['tp_hit'] = True
+                    _save_state()
+                    await close_spread(ib, symbol, info, 'TP_HIT')
+                continue
+            if not info.get('sl_order_id') and current >= sl_close_price and not info.get('sl_hit'):
+                log(f"  🛑 [{symbol}] Software-SL (kein Bracket): "
+                    f"${current*100:.0f}¢ ≥ ${sl_close_price*100:.0f}¢ — schließe Position")
+                async with _sym_lock(symbol):
+                    info['sl_hit'] = True
+                    _save_state()
+                    await close_spread(ib, symbol, info, 'SL_HIT')
+                continue
 
 async def place_order(ib, sig):
     """Platziert eine Combo-Order auf IB für ein gegebenes Signal-Dict."""
@@ -1866,19 +2983,55 @@ async def place_order(ib, sig):
         # Mutex: alle Order-Aktionen für dieses Symbol serialisiert
         # (verhindert Error 201: Entry/Exit/Breakeven dürfen nie gleichzeitig Orders senden)
         async with _sym_lock(sym):
+            # Sicherheitsprüfung: Short-Strike muss ÜBER Long-Strike liegen (Bull Put Spread)
+            # Bear Put Spread (Short < Long) würde einen Debit-Trade erzeugen — blockieren
+            if sig['short_strike'] <= sig['long_strike']:
+                log(f"  ❌ [{sym}] Strike-Fehler: Short={sig['short_strike']} ≤ Long={sig['long_strike']}"
+                    f" — kein Bull Put Spread möglich, Trade abgebrochen")
+                return
+
             short_contract = Option(sym, sig['expiry_ib'], sig['short_strike'], 'P', 'SMART')
             long_contract  = Option(sym, sig['expiry_ib'], sig['long_strike'],  'P', 'SMART')
 
             await ib.qualifyContractsAsync(short_contract, long_contract)
             if not (short_contract.conId > 0 and long_contract.conId > 0):
-                log(f"  ❌ [{sym}] Qualifizierung fehlgeschlagen — Order abgebrochen")
+                # ── Diagnose: WELCHES Bein scheitert — und existiert das Expiry? ──
+                _legs_dbg = []
+                if short_contract.conId <= 0:
+                    _legs_dbg.append(f"Short {sig['short_strike']}P")
+                if long_contract.conId <= 0:
+                    _legs_dbg.append(f"Long {sig['long_strike']}P")
+                log(f"  ❌ [{sym}] Qualifizierung fehlgeschlagen: {' + '.join(_legs_dbg)} "
+                    f"@ Expiry {sig['expiry_ib']} nicht auflösbar (conId=0) — Order abgebrochen")
+                try:
+                    _stk = Stock(sym, 'SMART', 'USD')
+                    await ib.qualifyContractsAsync(_stk)
+                    _params = await ib.reqSecDefOptParamsAsync(sym, '', 'STK', _stk.conId)
+                    _expiries = sorted({e for p in _params for e in p.expirations})
+                    if sig['expiry_ib'] not in _expiries:
+                        _sig_dt = datetime.strptime(sig['expiry_ib'], '%Y%m%d')
+                        _near = [e for e in _expiries
+                                 if abs((datetime.strptime(e, '%Y%m%d') - _sig_dt).days) <= 7]
+                        log(f"     ↳ Expiry {sig['expiry_ib']} existiert bei IB NICHT — "
+                            f"handelbare Termine in ±7 Tagen: {', '.join(_near) if _near else 'keine'}")
+                    else:
+                        log(f"     ↳ Expiry {sig['expiry_ib']} existiert — Strike(s) dort nicht "
+                            f"gelistet oder transienter IB-Fehler (nächster Zyklus probiert erneut)")
+                except Exception as _qe:
+                    log(f"     ↳ Expiry-Check nicht möglich: {_qe}")
                 return
 
+            # Kauf-Konvention (BEWÄHRT — Fable-5-Fix): Legs als BUY short / SELL long.
+            # IBKR definiert die Combo aus Käufersicht; eine SELL-Order INVERTIERT die Legs
+            # → SELL short_put + BUY long_put = Bull Put eröffnen (Credit positiv). Eine
+            # BUY-Order (TP/SL-Close) führt die Legs DIREKT aus → BUY short + SELL long =
+            # schließt den Bull Put korrekt. Nur so ist der Combo-Wert positiv, der Netto-
+            # Limit kommt durch (kein 0.00) und es gibt kein Error 201 (kein guaranteed-loss).
             bag = Bag(
                 symbol=sym, exchange='SMART', currency='USD',
                 comboLegs=[
-                    ComboLeg(conId=short_contract.conId, ratio=1, action='SELL', exchange='SMART'),
-                    ComboLeg(conId=long_contract.conId,  ratio=1, action='BUY',  exchange='SMART'),
+                    ComboLeg(conId=short_contract.conId, ratio=1, action='BUY',  exchange='SMART'),
+                    ComboLeg(conId=long_contract.conId,  ratio=1, action='SELL', exchange='SMART'),
                 ]
             )
 
@@ -1886,12 +3039,32 @@ async def place_order(ib, sig):
             global _sem_ib_mktdata
             if _sem_ib_mktdata is None:
                 _sem_ib_mktdata = asyncio.Semaphore(2)
+            # ── Option 1: Quote-Retry ────────────────────────────────────────
+            # Eine leere Optionsquote ist oft nur ein einzelner unglücklicher Tick.
+            # Bevor wir auf Modellpreis (Confidence 0.70 → Abbruch) zurückfallen, den
+            # echten zweiseitigen Markt bis zu N-mal mit kurzem Abstand neu anfragen.
+            short_bid = long_ask = None
+            _QUOTE_TRIES = max(1, int(_cfg.get('quote_retry_attempts', 3)))
+            _QUOTE_GAP   = max(0.0, float(_cfg.get('quote_retry_gap_sec', 2.0)))
             async with _sem_ib_mktdata:
-                t_short = ib.reqMktData(short_contract, '', False, False)
-                t_long  = ib.reqMktData(long_contract,  '', False, False)
-                await asyncio.sleep(5)
-                short_bid = t_short.bid if t_short.bid and t_short.bid > 0 else None
-                long_ask  = t_long.ask  if t_long.ask  and t_long.ask  > 0 else None
+                for _qa in range(_QUOTE_TRIES):
+                    t_short = ib.reqMktData(short_contract, '', False, False)
+                    t_long  = ib.reqMktData(long_contract,  '', False, False)
+                    await _wait_tickers([t_short, t_long], timeout=5.0)
+                    short_bid = t_short.bid if t_short.bid and t_short.bid > 0 else None
+                    long_ask  = t_long.ask  if t_long.ask  and t_long.ask  > 0 else None
+                    if short_bid is not None and long_ask is not None:
+                        if _qa > 0:
+                            log(f"  ✓ [{sym}] Echter Bid/Ask im Versuch {_qa+1}/{_QUOTE_TRIES} erhalten")
+                        break
+                    if _qa < _QUOTE_TRIES - 1:
+                        try: ib.cancelMktData(t_short)
+                        except Exception: pass
+                        try: ib.cancelMktData(t_long)
+                        except Exception: pass
+                        log(f"  ⏳ [{sym}] Noch kein echter Bid/Ask (Versuch {_qa+1}/{_QUOTE_TRIES}) — "
+                            f"neuer Versuch in {_QUOTE_GAP:.0f}s")
+                        await asyncio.sleep(_QUOTE_GAP)
             try:
                 ib.cancelMktData(t_short)
             except Exception:
@@ -1941,95 +3114,94 @@ async def place_order(ib, sig):
             has_real_bid = bool(t_short.bid and t_short.bid > 0)
             has_real_ask = bool(t_long.ask  and t_long.ask  > 0)
 
-            if USE_LIVE_DATA:
-                # Live-Pfad: echtes Bid/Ask oder modelGreeks — striktere Preisfindung
-                ibkr_net = round(short_bid - long_ask, 2) if (short_bid and long_ask) else 0.0
-                has_model = not has_real_bid and bool(
-                    t_short.modelGreeks and t_short.modelGreeks.optPrice
-                    and t_short.modelGreeks.optPrice > 0)
-                discount    = 0.75 if (has_real_bid or has_model) else 0.65
-                limit_price = round(max(ibkr_net * discount, 0.01), 2)
-                quelle      = "IBKR-Bid" if has_real_bid else ("modelGreeks" if has_model else "Last-Preis-Fallback")
-                if has_real_bid:
-                    price_src = 'REAL_BID_ASK'
-                elif price_src == 'BS_ESTIMATE':
-                    price_src = 'LAST_PRICE'
-            else:
-                # Delayed-Daten / Paper ohne Abo: Mid-Point-Fallback mit Toleranz
-                def _mid(t, fallback):
-                    b = t.bid if (t.bid and t.bid > 0) else None
-                    a = t.ask if (t.ask and t.ask > 0) else None
-                    if b and a:
-                        return (b + a) / 2
-                    return b or a or fallback
-                short_val = _mid(t_short, short_bid)
-                long_val  = _mid(t_long,  long_ask)
-                ibkr_net  = round(short_val - long_val, 2)
-                if ibkr_net <= 0:
-                    log(f"  ✗ [{sym}] PAPER MODE: IB Mid-Point ≤0 — keine verwertbaren Marktdaten, Trade abgebrochen")
-                    _bot_trades[sym] = {'status': 'failed', 'entry_per_share': 0, 'at_breakeven': False}
-                    return
-                elif price_src == 'BS_ESTIMATE' and (has_real_bid or has_real_ask):
-                    price_src = 'MIDPRICE'
-                elif has_real_bid and has_real_ask:
-                    price_src = 'MIDPRICE'
-                limit_price = round(max(ibkr_net - 0.02, 0.01), 2)
-                quelle = "Mid-Point (Delayed)"
+            ibkr_net = round(short_bid - long_ask, 2) if (short_bid and long_ask) else 0.0
+
+            # ── Order-Sanity-Gate (Paper UND Live) ───────────────────────────
+            # Niemals einen Spread mit nicht-positivem oder zu kleinem Netto-Credit
+            # verkaufen. Stale/invertierte Einzelbein-Quotes (Short-Bid < Long-Ask)
+            # erzeugen sonst ein 0.01-Limit, das IB als "guaranteed-to-lose" ablehnt
+            # (Error 201) und damit Folge-Orders blockiert. Lieber abbrechen und im
+            # nächsten Zyklus mit frischen Quotes neu versuchen.
+            _min_credit_ps = max(MIN_CREDIT_ABS / 100.0, 0.05)
+            _sig_credit_ps = sig.get('credit', 0) / 100.0
+            if ibkr_net < _min_credit_ps:
+                log(f"  ✗ [{sym}] Order-Abbruch: Netto-Credit ${ibkr_net:.2f}/Aktie "
+                    f"(Short ${short_bid:.2f} / Long ${long_ask:.2f}) unter Minimum "
+                    f"${_min_credit_ps:.2f} — vermutlich stale/invertierte Quotes, kein Trade")
+                _bot_trades[sym] = {'status': 'failed', 'entry_per_share': 0, 'at_breakeven': False}
+                return
+            if _sig_credit_ps > 0 and ibkr_net < 0.5 * _sig_credit_ps:
+                log(f"  ✗ [{sym}] Order-Abbruch: Platzierungs-Credit ${ibkr_net:.2f} weicht stark "
+                    f"vom Signal-Credit ${_sig_credit_ps:.2f} ab (<50%) — unzuverlässige Quotes, kein Trade")
+                _bot_trades[sym] = {'status': 'failed', 'entry_per_share': 0, 'at_breakeven': False}
+                return
+
+            has_model = not has_real_bid and bool(
+                t_short.modelGreeks and t_short.modelGreeks.optPrice
+                and t_short.modelGreeks.optPrice > 0)
+            discount    = 0.75 if (has_real_bid or has_model) else 0.65
+            limit_price = round(max(ibkr_net * discount, 0.01), 2)
+            quelle      = "IBKR-Bid" if has_real_bid else ("modelGreeks" if has_model else "Last-Preis-Fallback")
+            if has_real_bid:
+                price_src = 'REAL_BID_ASK'
+            elif price_src == 'BS_ESTIMATE':
+                price_src = 'LAST_PRICE'
 
             # ── Confidence-Gate ─────────────────────────────────────────────
             confidence = PRICE_CONFIDENCE[price_src]
-            min_conf   = MIN_CONFIDENCE_LIVE if USE_LIVE_DATA else MIN_CONFIDENCE_PAPER
+            min_conf   = MIN_CONFIDENCE_LIVE
             if confidence < min_conf:
-                sig_iv    = sig.get('iv', 0)
-                sig_preis = sig.get('preis', 0)
-                # BS im Delayed-Modus: erlaubt wenn IV>25% und Underlying-Preis valide
-                if not USE_LIVE_DATA and price_src == 'BS_ESTIMATE' and sig_iv > 0.25 and sig_preis > 0:
-                    log(f"  ⚠️  [{sym}] [{price_src}] Conf={confidence:.2f} — erlaubt (Delayed): "
-                        f"IV={sig_iv:.1%}>25%, Kurs=${sig_preis:.2f} valid")
-                else:
-                    reasons = []
-                    if not USE_LIVE_DATA and price_src == 'BS_ESTIMATE':
-                        if sig_iv <= 0.25:  reasons.append(f"IV={sig_iv:.1%} ≤ 25%")
-                        if not sig_preis:   reasons.append("Kurs ungültig")
-                    log(f"  ✗ [{sym}] Confidence {confidence:.2f} [{price_src}] < {min_conf:.2f} min"
-                        + (f" — {', '.join(reasons)}" if reasons else "") + " — Trade abgebrochen")
-                    _bot_trades[sym] = {'status': 'failed', 'entry_per_share': 0, 'at_breakeven': False}
-                    return
+                log(f"  ✗ [{sym}] Confidence {confidence:.2f} [{price_src}] < {min_conf:.2f} min — Trade abgebrochen")
+                _bot_trades[sym] = {'status': 'failed', 'entry_per_share': 0, 'at_breakeven': False}
+                return
 
             has_model  = bool(t_short.modelGreeks and t_short.modelGreeks.optPrice
                               and t_short.modelGreeks.optPrice > 0)
-            rr_minimum = MIN_RISK_REWARD if (not USE_LIVE_DATA or has_real_bid) else MIN_RISK_REWARD * 1.5
+            rr_minimum = MIN_RISK_REWARD if has_real_bid else MIN_RISK_REWARD * 1.5
 
             short_delta = None
+            _delta_src  = 'IB'
             if t_short.modelGreeks and t_short.modelGreeks.delta is not None:
                 short_delta = abs(t_short.modelGreeks.delta)
-            delta_str = f"Δ={short_delta:.3f}" if short_delta is not None else "Δ=n/a"
+            # Fallback: IB liefert auf Paper-/Delayed-Daten oft keine modelGreeks.
+            # Ohne Fallback wäre short_delta None und das Gate würde STILL übersprungen
+            # (so rutschte NFLX 75 mit Δ~0.33 durch). Delta per Black-Scholes schätzen.
+            if short_delta is None:
+                _T  = max(sig.get('dte', 0) / 365, 0.001)
+                _S  = sig.get('preis', 0); _K = sig.get('short_strike', 0); _ivd = sig.get('iv', 0)
+                if _S > 0 and _K > 0 and _ivd > 0:
+                    short_delta = _bs_put_delta(_S, _K, _T, _ivd)
+                    _delta_src  = 'BS'
+            delta_str = f"Δ={short_delta:.3f}({_delta_src})" if short_delta is not None else "Δ=n/a"
             log(f"  📡 [{sym}] {quelle} [Conf={confidence:.2f}/{price_src}]: "
                 f"Short ${short_bid:.2f}  Long ${long_ask:.2f}  "
                 f"Netto: ${ibkr_net:.2f} → Limit: ${limit_price:.2f}  {delta_str}")
 
             if short_delta is not None and short_delta > MAX_DELTA:
-                log(f"  ✗ [{sym}] Delta {short_delta:.3f} > {MAX_DELTA} — Short-Put zu nah am Kurs, Trade abgebrochen")
+                log(f"  ✗ [{sym}] Delta {short_delta:.3f} ({_delta_src}) > {MAX_DELTA} — Short-Put zu nah am Kurs, Trade abgebrochen")
                 _bot_trades[sym] = {'status': 'failed', 'entry_per_share': 0, 'at_breakeven': False}
                 return
 
             market_rr     = ibkr_net / (sig['breite'] - ibkr_net) if sig['breite'] > ibkr_net else 0.0
             market_credit = ibkr_net * 100
+            _is_paper_rr  = ACCOUNT_ID.upper().startswith('DU')
 
-            if market_rr < rr_minimum:
+            if not _is_paper_rr and market_rr < rr_minimum:
                 log(f"  ✗ [{sym}] R/R {market_rr:.2f}x < {rr_minimum:.2f}x ({quelle}) — Trade abgebrochen")
                 _bot_trades[sym] = {'status': 'failed', 'entry_per_share': 0, 'at_breakeven': False}
                 return
             sig_prob = sig.get('prob_otm', 0)
-            credit_ok, req_credit, req_pwin = _check_credit(market_credit, sig['breite'], sig_prob)
-            if not credit_ok:
-                spread_risk = sig['breite'] * 100
-                if market_credit >= req_credit:
-                    log(f"  ✗ [{sym}] Credit ${market_credit:.0f} OK aber P(Win) {sig_prob:.1%} < {req_pwin:.0%} — Trade abgebrochen")
-                else:
-                    log(f"  ✗ [{sym}] Credit ${market_credit:.0f} < erforderlich ${req_credit:.0f} ({MIN_CREDIT_PERCENT:.0%} von ${spread_risk:.0f} Risiko) — Trade abgebrochen")
-                _bot_trades[sym] = {'status': 'failed', 'entry_per_share': 0, 'at_breakeven': False}
-                return
+            # Paper: Credit-Recheck überspringen — Scan-Net ≠ IBKR-Net (Scan-Bug: nur Short-Bid)
+            if not _is_paper_rr:
+                credit_ok, req_credit, req_pwin = _check_credit(market_credit, sig['breite'], sig_prob)
+                if not credit_ok:
+                    spread_risk = sig['breite'] * 100
+                    if market_credit >= req_credit:
+                        log(f"  ✗ [{sym}] Credit ${market_credit:.0f} OK aber P(Win) {sig_prob:.1%} < {req_pwin:.0%} — Trade abgebrochen")
+                    else:
+                        log(f"  ✗ [{sym}] Credit ${market_credit:.0f} < erforderlich ${req_credit:.0f} ({MIN_CREDIT_PERCENT:.0%} von ${spread_risk:.0f} Risiko) — Trade abgebrochen")
+                    _bot_trades[sym] = {'status': 'failed', 'entry_per_share': 0, 'at_breakeven': False}
+                    return
 
             expiry_yf = sig['expiry_ib'][:4] + '-' + sig['expiry_ib'][4:6] + '-' + sig['expiry_ib'][6:]
 
@@ -2088,6 +3260,7 @@ async def place_order(ib, sig):
                 'at_breakeven':    False,
                 'tp_order_id':     0,
                 'sl_order_id':     0,
+                'n_contracts':     n_contracts,
                 'opened_at':       datetime.now().strftime('%Y-%m-%d %H:%M'),
                 'fill_confirmed':  False,          # wird True wenn Entry-Fill-Event feuert
                 'fill_deadline':   _fill_deadline, # Timeout für Entry-Fill
@@ -2097,37 +3270,100 @@ async def place_order(ib, sig):
             tp_close = max(round(limit_price * (1 - TAKE_PROFIT_PCT), 2), 0.01)
             sl_close = round(limit_price * STOP_LOSS_MULT, 2)
 
-            entry_order = LimitOrder('BUY', n_contracts, -limit_price, tif='GTC')
+            _is_paper = ACCOUNT_ID.upper().startswith('DU')
+
+            # ── Combo-Limit-Check: IB erlaubt max. ~8 aktive BAG-Orders ─────────────
+            # Es zählen nur ENTRY-Orders (ohne parentId): TP/SL-Bracket-Kinder ruhen
+            # serverseitig und dürfen neue Entries nicht blockieren.
+            _BLOCKING_ENTRY = {'Submitted', 'PreSubmitted', 'PendingSubmit', 'PendingCancel', 'ApiPending'}
+            await ib.reqAllOpenOrdersAsync()
+            await asyncio.sleep(0.5)
+            _active_bag_n = sum(
+                1 for t in ib.openTrades()
+                if t.contract.secType == 'BAG' and t.orderStatus.status in _BLOCKING_ENTRY
+                and not t.order.parentId
+            )
+            _bag_limit = 4 if _is_paper else 7
+            if _active_bag_n >= _bag_limit:
+                log(f"  ⏳ [{sym}] IB-Combo-Limit ({'Paper' if _is_paper else 'Live'}): "
+                    f"{_active_bag_n}/{_bag_limit} aktive BAG-Orders — "
+                    f"Entry zurückgestellt (nächster Scan-Zyklus)")
+                _bot_trades.pop(sym, None)   # kein hängender State für dieses Symbol
+                return False
+
+            # SELL-Order auf die (BUY short / SELL long)-Combo → IBKR invertiert die Legs
+            # und eröffnet den Bull Put Spread (SELL short_put + BUY long_put) zum Credit.
+            _acct = ACCOUNT_ID or _cfg.get('ib_account', '')
+            # Entry als DAY: füllt er heute nicht, storniert IBKR zum Handelsschluss —
+            # kein Übernacht-Fill zu Konditionen, die der Scanner nie geprüft hat.
+            # TP/SL bleiben GTC (sichern die Position über die gesamte Laufzeit).
+            entry_order = LimitOrder('SELL', n_contracts, limit_price, tif='DAY')
+            # Variante B: Entry steht ALLEIN (transmit=True). Keine simultanen TP/SL-Kinder,
+            # die als gegensätzliche Kombi-Order auf denselben Legs Error 201 auslösen würden.
             entry_order.transmit = False
-            entry_order.smartComboRoutingParams = [TagValue('NonGuaranteed', '1')]
-            entry_order.account = _cfg.get('ib_account', '')
-            entry_trade = ib.placeOrder(bag, entry_order)
+            # Bracket-Lösung: Entry transmit=False — IBKR hält die Order zurück, bis das
+            # letzte Bracket-Kind (SL, transmit=True) das gesamte Paket scharfschaltet.
+            # NUR so überträgt IBKR den Netto-lmtPrice der Combo korrekt; ein Solo-Entry
+            # (transmit=True ohne Kinder) verliert ihn und sendet 0.00 an IBKR.
+            entry_order.account = _acct
+            log(f"  🔍 [{sym}] Order-Debug: action={entry_order.action} qty={entry_order.totalQuantity} "
+                f"type={entry_order.orderType} lmtPrice={entry_order.lmtPrice} tif={entry_order.tif} "
+                f"acct={_acct or 'default'}")
+            if _ibq is not None:
+                entry_trade = await _ibq.place(ib, bag, entry_order)
+            else:
+                entry_trade = ib.placeOrder(bag, entry_order)
             parent_id = entry_trade.order.orderId
 
+            _bot_trades[sym]['entry_order_id'] = parent_id
+
+            # ── Bracket: TP + SL als Kinder mit parentId ────────────────────────
+            # parentId → IBKR hält die Kinder serverseitig zurück, bis der Entry füllt,
+            # und aktiviert sie erst danach als OCA-Paar. Bis zum Fill stehen sie NICHT
+            # als aktive gegensätzliche Order im Buch → kein Error 201. Gleichzeitig
+            # schaltet das letzte Kind (SL, transmit=True) das Paket scharf, wodurch der
+            # Netto-lmtPrice des Entry korrekt an IBKR übertragen wird (kein 0.00 mehr).
             tp_order = LimitOrder('BUY', n_contracts, tp_close, tif='GTC')
             tp_order.parentId = parent_id
             tp_order.transmit = False
-            tp_order.smartComboRoutingParams = [TagValue('NonGuaranteed', '1')]
-            tp_order.account = _cfg.get('ib_account', '')
-            tp_trade = ib.placeOrder(bag, tp_order)
+            tp_order.account = _acct
+            if _ibq is not None:
+                tp_trade = await _ibq.place(ib, bag, tp_order)
+            else:
+                tp_trade = ib.placeOrder(bag, tp_order)
 
-            sl_order = LimitOrder('BUY', n_contracts, sl_close, tif='GTC')
+            # SL MUSS eine Stop-Order sein (STP). Eine Limit-BUY über Markt wäre sofort
+            # marketable und würde die Position direkt nach dem Fill wieder schließen.
+            sl_order = StopOrder('BUY', n_contracts, sl_close, tif='GTC')
             sl_order.parentId = parent_id
-            sl_order.transmit = True
-            sl_order.smartComboRoutingParams = [TagValue('NonGuaranteed', '1')]
-            sl_order.account = _cfg.get('ib_account', '')
-            sl_trade = ib.placeOrder(bag, sl_order)
+            sl_order.transmit = True   # letztes Glied → transmittiert das gesamte Bracket
+            sl_order.account = _acct
+            if _ibq is not None:
+                sl_trade = await _ibq.place(ib, bag, sl_order)
+            else:
+                sl_trade = ib.placeOrder(bag, sl_order)
 
-            _bot_trades[sym]['tp_order_id']    = tp_trade.order.orderId
-            _bot_trades[sym]['sl_order_id']    = sl_trade.order.orderId
-            _bot_trades[sym]['entry_order_id'] = parent_id
+            _bot_trades[sym]['tp_order_id'] = tp_trade.order.orderId
+            _bot_trades[sym]['sl_order_id'] = sl_trade.order.orderId
+            _bot_trades[sym]['tp_price']    = tp_close
+            _bot_trades[sym]['sl_price']    = sl_close
+
             _save_state()
 
             log(f"  🟡 [{sym}] ORDER GESENDET — warte auf Broker-Bestätigung ...")
-            log(f"  ✅ [{sym}] BRACKET-ORDER PLATZIERT (alle GTC) × {n_contracts} Kontrakt(e)")
-            log(f"     Entry  #{parent_id}:  -${limit_price:.2f}  (Credit ${market_credit*n_contracts:.0f})  R/R: {market_rr:.2f}x")
-            log(f"     TP     #{tp_trade.order.orderId}:  +${tp_close:.2f}  (+{TAKE_PROFIT_PCT:.0%} = +${tp_close*100*n_contracts:.0f})")
-            log(f"     SL     #{sl_trade.order.orderId}:  +${sl_close:.2f}  (-{STOP_LOSS_MULT:.0%} = -{sl_close*100*n_contracts:.0f})")
+            # Kurz auf den ersten Status warten — Erfolg NICHT loggen wenn IBKR sofort ablehnt
+            await asyncio.sleep(2.0)
+            _st = entry_trade.orderStatus.status
+            if _st in ('Cancelled', 'ApiCancelled', 'Inactive'):
+                log(f"  ⚠️  [{sym}] Entry #{parent_id} von IBKR abgelehnt ({_st}) — "
+                    f"Retry-Logik übernimmt")
+                return False
+            _mode = 'Paper' if _is_paper else 'Live'
+            log(f"  ✅ [{sym}] BRACKET PLATZIERT ({_mode} — Entry DAY, TP/SL GTC mit parentId) × {n_contracts} Kontrakt(e)")
+            log(f"     Entry  #{parent_id}:  +${limit_price:.2f}  (Credit ${market_credit*n_contracts:.0f})  R/R: {market_rr:.2f}x  [{_st}]")
+            log(f"     TP     #{tp_trade.order.orderId}:  LMT +${tp_close:.2f}  (+{TAKE_PROFIT_PCT:.0%} = +${tp_close*100*n_contracts:.0f})  → aktiv nach Fill")
+            log(f"     SL     #{sl_trade.order.orderId}:  STP +${sl_close:.2f}  (-{STOP_LOSS_MULT:.0%} = -${sl_close*100*n_contracts:.0f})  → aktiv nach Fill, BE bei +{BREAKEVEN_TRIGGER_PCT:.0%}")
+            return True
     except Exception as e:
         import traceback
         log(f"  ❌ [{sym}] Order-Fehler: {e}\n{traceback.format_exc()}")
@@ -2152,35 +3388,27 @@ def print_ranking(signals, selected):
                 f" liq={s.get('liquidity_score',0):.3f} earn_pen={s.get('earnings_penalty',0):.3f}")
     log(f"{'─'*100}")
 
-async def configure_environment(ib) -> bool:
-    """Erkennt Demo/Live-Modus anhand der Kontonummer und konfiguriert IB entsprechend.
-    Demo-Konten bei IBKR beginnen mit 'D' (z.B. DU123456).
-    Gibt True zurück wenn Demo-Modus aktiv, sonst False."""
-    global IS_DEMO_MODE, USE_LIVE_DATA, ACCOUNT_ID
+async def configure_environment(ib) -> None:
+    """Verbindet mit IB-Konto, setzt Marktdaten-Typ und loggt Modus."""
+    global ACCOUNT_ID, AUTO_TRADE
     accounts = ib.managedAccounts()
     ACCOUNT_ID = accounts[0] if accounts else _cfg.get('ib_account', '')
-    IS_DEMO_MODE = ACCOUNT_ID.upper().startswith('D')
-
-    # Datenqualität: unabhängig vom Account-Typ konfigurierbar.
-    # Paper-Konten mit Live-Daten-Abo → live_market_data: true in config.json
-    USE_LIVE_DATA = not IS_DEMO_MODE or bool(_cfg.get('live_market_data', False))
-    ib.reqMarketDataType(1 if USE_LIVE_DATA else 3)
-
+    is_paper = ACCOUNT_ID.upper().startswith('DU')
+    # Paper → Auto-Trade aktiv; Live → nur Empfehlungen (Sicherheitsnetz)
+    AUTO_TRADE = is_paper
+    ib.reqMarketDataType(1)  # Typ 1 = Live-Echtzeit (OPRA + US Real-Time Abo aktiv)
     log("=" * 60)
-    if IS_DEMO_MODE:
-        log("  MODUS: DEMO / PAPER-TRADING  (Konto: " + ACCOUNT_ID + ")")
-        if USE_LIVE_DATA:
-            log("  Echtzeit-Daten aktiv (live_market_data: true)")
-        else:
-            log("  Delayed-Daten aktiv — nur echte IB/yfinance-Daten erlaubt")
-        log("  Orders werden mit Toleranz +/-$0.02 platziert")
+    if is_paper:
+        log("  MODUS: PAPER  (Konto: " + ACCOUNT_ID + ")")
+        log("  Simuliertes Konto — Auto-Trade AKTIV")
     else:
         log("  MODUS: LIVE  (Konto: " + ACCOUNT_ID + ")")
-        log("  Echtzeit-Daten aktiv — nur echtes Bid/Ask erlaubt")
-        log("  Strikte Limit-Orders am exakten Mid-Point")
+        log("  Echtzeit-Marktdaten aktiv (OPRA + US Real-Time)")
+        log("  Empfehlungs-Modus — kein Auto-Trade (Sicherheitsnetz)")
+    _iv_mode_str = (f"rank (Perzentil ≥{IV_RANK_MIN:.0%}, Min-IV {IV_RANK_ABS_MIN:.0%})"
+                    if IV_GATE_MODE == 'rank' else f"absolute (Floor {MIN_VOLA:.0%})")
+    log(f"  IV-Gate: {_iv_mode_str} | SL-Mult: {STOP_LOSS_MULT:.1f}×")
     log("=" * 60)
-
-    return IS_DEMO_MODE
 
 
 def _print_shadow_summary(days: int = 30) -> None:
@@ -2232,6 +3460,77 @@ def _print_shadow_summary(days: int = 30) -> None:
         log(f"  ⚠️  Shadow-Analytics fehlgeschlagen: {e}")
 
 
+async def _reconciliation_loop(ib, stop_event=None) -> None:
+    """Background-Reconciliation: prüft alle 60s auf Orphan-BAG-Orders und Ghost-Positionen.
+
+    Läuft als Hintergrund-Task. Ergänzt den Startup-Sweep um kontinuierliche Bereinigung:
+    - Orphan BAG Orders: offen ohne 'closing'-Position → canceln
+    - Ghost Positionen: bot-State sagt 'open' aber IB hat keine OPT-Position → entfernen
+    """
+    await asyncio.sleep(45)  # Startup-Phase abwarten
+    while not (stop_event and stop_event.is_set()):
+        try:
+            await asyncio.sleep(60)
+            if not ib or not ib.isConnected():
+                continue
+
+            open_orders = await ib.reqAllOpenOrdersAsync()
+
+            # Orphan BAG Orders: BAG offen aber kein bekannter State und keine TP/SL-ID → stornieren
+            _recon_protected_syms = {s for s, v in _bot_trades.items()
+                                     if v.get('status') in ('closing', 'open', 'exit_retry')}
+            _recon_protected_oids = {v.get('tp_order_id', 0) for v in _bot_trades.values()} \
+                                  | {v.get('sl_order_id', 0) for v in _bot_trades.values()}
+            _recon_protected_oids.discard(0)
+            orphan_bags   = [
+                t for t in open_orders
+                if t.contract.secType == 'BAG'
+                and t.contract.symbol not in _recon_protected_syms
+                and (t.order.orderId or 0) not in _recon_protected_oids
+            ]
+            if orphan_bags:
+                log(f"  🔄 [RECON] {len(orphan_bags)} Orphan-BAG(s) entdeckt — stornieren ...")
+                for _ot in orphan_bags:
+                    _oid = _ot.order.orderId or 0
+                    if _oid > 0:
+                        _expected_cancels.add(_oid)
+                        try:
+                            await _ib_cancel_paced(ib, _oid)
+                            log(f"     → #{_oid} ({_ot.contract.symbol} {_ot.orderStatus.status}) storniert")
+                        except Exception as _ce:
+                            log(f"     ⚠️  #{_oid}: {_ce}")
+
+            # Ghost Positionen: bot denkt 'open'/'closing'/'exit_retry' aber IB hat keine OPT-Pos.
+            # Frische Server-Abfrage + Zwei-Zyklen-Bestätigung schützt vor transienten Leer-Snapshots.
+            _fresh_recon   = await ib.reqPositionsAsync()
+            _ib_opt_syms   = {p.contract.symbol for p in (_fresh_recon or [])
+                              if p.contract.secType == 'OPT' and p.position != 0}
+            _ib_order_syms = {t.contract.symbol for t in open_orders
+                              if t.contract.secType in ('OPT', 'BAG')}
+            _ghost = []
+            for s, v in list(_bot_trades.items()):
+                if v.get('status') in ('open', 'closing', 'exit_retry', 'error') \
+                        and s not in _ib_opt_syms and s not in _ib_order_syms:
+                    _ghost_strikes[s] = _ghost_strikes.get(s, 0) + 1
+                    if _ghost_strikes[s] >= 2:
+                        _ghost.append(s)
+                        _ghost_strikes.pop(s, None)
+                    else:
+                        log(f"  👻 [RECON] [{s}] Kein IB-Pendant — warte auf Bestätigung (1/2)")
+                else:
+                    _ghost_strikes.pop(s, None)
+            for _gs in _ghost:
+                log(f"  🧹 [RECON] [{_gs}] Ghost-Position — kein IB-Pendant (2× bestätigt) → entfernt")
+                del _bot_trades[_gs]
+            if _ghost:
+                _save_state()
+
+        except asyncio.CancelledError:
+            break
+        except Exception as _re:
+            log(f"  ⚠️  [RECON] Fehler: {_re}")
+
+
 async def _reconnect_ib(ib: 'IB', host: str, port: int,
                          stop_event: 'threading.Event | None' = None) -> bool:
     """Versucht die IB-Verbindung nach Trennung wiederherzustellen (exp. Backoff)."""
@@ -2256,20 +3555,26 @@ async def _reconnect_ib(ib: 'IB', host: str, port: int,
 
 
 async def run_bot(stop_event: threading.Event = None):
+    global _ibq, _ib_ref
     ib = IB()
-    log(f"🤖 Master-Bot startet... Verbinde zur IB (Port {_cfg.get('ib_port', 7497)})")
+    _ib_ref = ib
+    log(f"🤖 Master-Bot startet... Verbinde zur IB (Port {_cfg.get('ib_port', 7496)})")
     _print_shadow_summary(days=30)
+
+    # Global IB Order Queue initialisieren — serialisiert alle cancel/place Calls
+    _ibq = _IBOrderQueue()
+    _ibq.start()
+    log("  ✅ IBOrderQueue gestartet (alle Order-Mutations laufen durch serielle Pipeline)")
 
     try:
         client_id = random.randint(10, 999)
         await ib.connectAsync(
             _cfg.get('ib_host', '127.0.0.1'),
-            int(_cfg.get('ib_port', 7497)),
+            int(_cfg.get('ib_port', 7496)),
             clientId=client_id,
         )
         log("✅ Verbunden mit IB (nur für Order-Placement)")
 
-        # Demo/Live erkennen und Marktdaten-Typ + Modus-Banner konfigurieren
         await configure_environment(ib)
 
         # ib_insync-Logger filtern: informative Codes und bekannte Nicht-Fehler unterdrücken
@@ -2322,14 +3627,22 @@ async def run_bot(stop_event: threading.Event = None):
             log("  ⚠️  IB-Verbindung getrennt — nächster Zyklus: Reconnect-Versuch")
         ib.disconnectedEvent += _on_ib_disconnected
 
-        # Event-Handler: IBKR-Fehler prominent loggen (insb. Error 201)
+        # Event-Handler: IBKR-Fehler loggen
+        # 200 = "No security definition" — normal beim Optionsscan, unterdrücken
+        # >=2000 = reine Info/System-Meldungen, nicht relevant
+        _SUPPRESS_CODES = {200, 354, 10167}
         def _on_ib_error(reqId, errorCode, errorString, _contract):
-            if errorCode in (201, 202, 399, 10147):
+            if errorCode < 2000 and reqId and reqId > 0:
+                _order_error_codes[reqId] = errorCode   # für fehlercode-bewusste Retry-Logik
+            if errorCode < 2000 and errorCode not in _SUPPRESS_CODES:
                 log(f"  ⚠️  IBKR Error {errorCode} (reqId={reqId}): {errorString}")
         ib.errorEvent += _on_ib_error
 
         # IB Strike-Map einmalig laden — valide Strikes/Expiries für alle Watchlist-Symbole
         await build_strike_map(ib)
+
+        # Hintergrund-Streams aufbauen: VIX + alle Watchlist-Aktien dauerhaft registrieren
+        await start_background_streaming(WATCHLIST, ib)
 
         # Gespeicherten State vom letzten Lauf laden (heute gecancelte Symbole sperren)
         _load_state()
@@ -2357,8 +3670,9 @@ async def run_bot(stop_event: threading.Event = None):
 
         for sym, legs in put_by_sym.items():
             existing = _bot_trades.get(sym, {})
-            # Überspringen nur wenn bereits ein valider Einstiegspreis bekannt ist
-            if existing.get('entry_per_share', 0) > 0:
+            # Überspringen nur wenn bereits ein valider Einstiegspreis bekannt ist (≥$0.10)
+            # Positionen mit $0.01-Entry (avgCost=0-Fallback) werden neu aus IB geladen
+            if existing.get('entry_per_share', 0) >= 0.10:
                 continue
             short_legs = [p for p in legs if p.position < 0]
             long_legs  = [p for p in legs if p.position > 0]
@@ -2391,18 +3705,58 @@ async def run_bot(stop_event: threading.Event = None):
                 if entry['entry_per_share'] > 0:
                     entry['entry_per_share'] = max(0, entry['entry_per_share'] - paid)
 
-            # avgCost=0 im Demo-Konto: Fallback auf Limit-Preis der offenen Entry-Order
+            # Anomalie: Short-Strike unter Long-Strike → invertierter (Bear-Put-)Spread.
+            # Tritt nur bei Altlasten vor dem Entry-Guard auf. Markieren statt still als
+            # Bull Put zu führen, damit History/UI das nicht falsch als Gewinn-Setup zeigen.
+            _ss = entry.get('short_strike', 0); _ls = entry.get('long_strike', 0)
+            if _ss and _ls and _ss <= _ls:
+                entry['inverted'] = True
+                log(f"  ⚠️  [{sym}] INVERTIERTER Spread erkannt: Short {_ss} ≤ Long {_ls} "
+                    f"(kein Bull Put) — als 'inverted' markiert, bitte manuell prüfen")
+
+            # avgCost=0 (Demo-Konto): Einstiegspreis über reqExecutions rekonstruieren
             if entry['entry_per_share'] <= 0:
-                for ot in ib.openTrades():
-                    if ot.contract.symbol == sym and abs(ot.order.lmtPrice or 0) > 0:
-                        fallback = abs(ot.order.lmtPrice)
-                        entry['entry_per_share'] = fallback
-                        log(f"  ⚠️  [{sym}] avgCost=0 (Demo) — Einstiegspreis von Limit-Order: ${fallback:.2f}")
-                        break
+                try:
+                    _ef = ExecutionFilter(symbol=sym, secType='OPT')
+                    _fills = await ib.reqExecutionsAsync(_ef)
+                    # FRÜHESTE Fills verwenden (Entry-Zeitpunkt) — spätere Fills können
+                    # Close-Versuche sein mit invertierten Preisen (z.B. SLD 0.51 bei tiefem ITM).
+                    # Fills nach Symbol + ConId gruppieren, frühestes Fill pro ConId nehmen.
+                    _short_fills: list = []
+                    _long_fills:  list = []
+                    for _f in (_fills or []):
+                        _cid = _f.contract.conId
+                        _ep  = _f.execution.avgPrice or _f.execution.price or 0.0
+                        if _ep <= 0:
+                            continue
+                        if _cid == entry.get('short_conid') and _f.execution.side == 'SLD':
+                            _short_fills.append((_f.execution.time, _ep))
+                        elif _cid == entry.get('long_conid') and _f.execution.side == 'BOT':
+                            _long_fills.append((_f.execution.time, _ep))
+                    # Frühestes Fill = Entry (nach Zeit sortieren)
+                    _short_price = sorted(_short_fills)[0][1] if _short_fills else 0.0
+                    _long_price  = sorted(_long_fills)[0][1]  if _long_fills  else 0.0
+                    if _short_price > 0 and (_short_price - _long_price) > 0.01:
+                        _exec_entry = round(_short_price - _long_price, 2)
+                        entry['entry_per_share'] = _exec_entry
+                        log(f"  ✅ [{sym}] Einstiegspreis via reqExecutions (frühestes Fill): "
+                            f"SLD ${_short_price:.2f} − BOT ${_long_price:.2f} = ${_exec_entry:.2f}/Share")
+                    elif _short_price > 0:
+                        log(f"  ⚠️  [{sym}] reqExecutions: Netto-Credit negativ "
+                            f"(SLD ${_short_price:.2f} − BOT ${_long_price:.2f}) — "
+                            f"Einstiegspreis nicht überschrieben (Close-Fill dominiert)")
+                except Exception as _exc:
+                    log(f"  ⚠️  [{sym}] reqExecutions fehlgeschlagen: {_exc}")
 
             if entry['entry_per_share'] <= 0:
-                log(f"  ⚠️  [{sym}] Einstiegspreis konnte nicht rekonstruiert werden — "
-                    f"P&L-Anzeige deaktiviert bis zur nächsten Füllung")
+                _saved_entry = (existing or {}).get('entry_per_share', 0)
+                if _saved_entry > 0.01:
+                    entry['entry_per_share'] = _saved_entry
+                    log(f"  ↩️  [{sym}] Einstiegspreis nicht rekonstruierbar — "
+                        f"gespeicherter Wert ${_saved_entry:.2f}/Share beibehalten")
+                else:
+                    log(f"  ⚠️  [{sym}] Einstiegspreis konnte nicht rekonstruiert werden — "
+                        f"P&L-Anzeige deaktiviert bis zur nächsten Füllung")
 
             was_known = sym in _bot_trades
             _bot_trades[sym] = entry
@@ -2418,7 +3772,7 @@ async def run_bot(stop_event: threading.Event = None):
         ib_order_syms     = {o.contract.symbol for o in open_orders if o.contract.secType == 'OPT'}
         ghost_syms = [
             sym for sym, info in list(_bot_trades.items())
-            if info.get('status') in ('open', 'closing', 'exit_retry')
+            if info.get('status') in ('open', 'closing', 'exit_retry', 'error')
             and sym not in ib_position_syms
             and sym not in ib_order_syms
         ]
@@ -2427,18 +3781,108 @@ async def run_bot(stop_event: threading.Event = None):
             log(f"  🧹 [{sym}] Ghost-Position aus State entfernt — kein echtes IB-Pendant gefunden")
         if ghost_syms:
             _save_state()
+
+        # Broker-Reconcile: abgeschlossene Trades, die der Live-Handler verpasst hat,
+        # aus den echten IB-Ausführungen nachtragen + entry_unknown-P&L korrigieren.
+        await reconcile_with_broker(ib)
+        await _maybe_flex_reconcile(force=True)
+
+        # Bracket-Re-Adoption: nach State-Verlust TP/SL-IDs + Preise aus IB-Orderbuch
+        # wiederherstellen. Läuft vor dem Zombie-Sweep → frisch verknüpfte IDs stehen
+        # sofort unter dessen Schutz. Manuelle Close-Orders (BUY LMT DAY ohne Parent)
+        # werden explizit ausgeschlossen.
+        _ACTIVE_ST_ADOPT = {'Submitted', 'PreSubmitted', 'PendingSubmit', 'ApiPending'}
+        _relinked: list = []
+        for _sym_ra, _info_ra in _bot_trades.items():
+            if _info_ra.get('status') not in ('open', 'exit_retry'):
+                continue
+            for _o_ra in open_orders:
+                if _o_ra.contract.secType != 'BAG' or _o_ra.contract.symbol != _sym_ra:
+                    continue
+                if _o_ra.orderStatus.status not in _ACTIVE_ST_ADOPT:
+                    continue
+                _od = _o_ra.order
+                _is_child = bool(_od.parentId) or bool(getattr(_od, 'ocaGroup', '') or '')
+                if _od.action != 'BUY' or not _is_child:
+                    continue
+                if (_od.orderType or '').startswith('STP'):
+                    if _info_ra.get('sl_order_id', 0) != _od.orderId:
+                        _info_ra['sl_order_id'] = _od.orderId
+                        if _od.auxPrice:
+                            _info_ra['sl_price'] = float(_od.auxPrice)
+                        _relinked.append(f"{_sym_ra}:SL#{_od.orderId}@{_od.auxPrice}")
+                elif _od.orderType == 'LMT':
+                    if _info_ra.get('tp_order_id', 0) != _od.orderId:
+                        _info_ra['tp_order_id'] = _od.orderId
+                        if _od.lmtPrice:
+                            _info_ra['tp_price'] = float(_od.lmtPrice)
+                        _relinked.append(f"{_sym_ra}:TP#{_od.orderId}@{_od.lmtPrice}")
+        if _relinked:
+            _save_state()
+            log(f"  🔗 Bracket-Re-Adoption: {len(_relinked)} Order(s) wiederverknüpft — {_relinked}")
+
+        # Startup-Diagnose: offene BAG-Orders anzeigen. Bekannte Bracket-Kinder (TP/SL)
+        # bleiben aktiv — sie sind die Absicherung offener Positionen und überleben
+        # Bot-Neustarts genau deshalb serverseitig bei IBKR.
+        _is_paper_startup = ACCOUNT_ID.upper().startswith('DU')
+        _all_bags = [o for o in open_orders if o.contract.secType == 'BAG']
+        if _all_bags:
+            log(f"  🔍 Startup: {len(open_orders)} offene Orders total, "
+                f"{len(_all_bags)} BAG-Orders: "
+                f"{[(o.contract.symbol, o.order.action, o.order.orderId) for o in _all_bags]}")
+
+        # Startup-BAG-Sweep: zombie BAG-Orders canceln (gecrashe Exits).
+        # Schützt: (a) Symbole mit aktivem Status, (b) bekannte TP/SL-Bracket-Order-IDs
+        # — auf Paper UND Live, denn die Brackets sind die Absicherung offener Positionen.
+        _protected_syms = {s for s, v in _bot_trades.items()
+                           if v.get('status') in ('closing', 'open', 'exit_retry')}
+        _protected_oids = {v.get('tp_order_id', 0) for v in _bot_trades.values()} \
+                        | {v.get('sl_order_id', 0) for v in _bot_trades.values()} \
+                        | {v.get('entry_order_id', 0) for v in _bot_trades.values()}
+        _protected_oids.discard(0)
+        _zombie_bags  = [
+            o for o in open_orders
+            if o.contract.secType == 'BAG'
+            and o.contract.symbol not in _protected_syms
+            and (o.order.orderId or 0) not in _protected_oids
+        ]
+        if _zombie_bags:
+            log(f"  🧹 Startup-Sweep: {len(_zombie_bags)} zombie BAG-Order(s) canceln ...")
+            for _zo in _zombie_bags:
+                _zoid = _zo.order.orderId or 0
+                if _zoid > 0:
+                    try:
+                        _expected_cancels.add(_zoid)
+                        await _ib_cancel_paced(ib, _zoid)  # über _ibq mit Pacing
+                        log(f"     → BAG #{_zoid} ({_zo.contract.symbol}) storniert")
+                    except Exception as _ze:
+                        log(f"     ⚠️  BAG #{_zoid} Cancel-Fehler: {_ze}")
+            await asyncio.sleep(2.0)
+
+        # Split-Leg-Check: Symbol mit nur einem OPT-Leg → Spread teilweise geschlossen
+        for sym, legs in put_by_sym.items():
+            short_c = [p for p in legs if p.position < 0]
+            long_c  = [p for p in legs if p.position > 0]
+            if bool(short_c) != bool(long_c):
+                log(f"  ⚠️  [{sym}] Split-Leg erkannt — nur {'Short' if short_c else 'Long'}-Leg offen! "
+                    f"Bitte in CapTrader manuell prüfen und ggf. schließen.")
+
+        # Background-Reconciliation starten
+        asyncio.ensure_future(_reconciliation_loop(ib, stop_event))
+        log("  ✅ Reconciliation-Loop gestartet (alle 60s: Orphan-BAGs + Ghost-Positionen)")
         log("")
     except TimeoutError:
-        port = _cfg.get('ib_port', 7497)
+        port = _cfg.get('ib_port', 7496)
         log(f"❌ Verbindung fehlgeschlagen (Timeout auf Port {port}).")
         log("   → TWS/IB Gateway läuft?")
         log("   → API aktiviert? (Edit → Global Configuration → API → Enable Socket Clients)")
-        log("   → Port korrekt? Paper=7497, Live=7496, Gateway-Paper=4002, Gateway-Live=4001")
+        log("   → Port korrekt? TWS Live=7496, Gateway Live=4001")
         ib.disconnect()
         return
 
     try:
         while not (stop_event and stop_event.is_set()):
+            _reload_cfg()   # Einstellungen aus config.json aktualisieren (Hot-Reload)
             market_open = is_market_open()
             now_et = datetime.now(ZoneInfo('America/New_York'))
             log(f"\n{'═'*72}")
@@ -2470,13 +3914,14 @@ async def run_bot(stop_event: threading.Event = None):
             if ib and not ib.isConnected():
                 log("  ⚠️  IB nicht verbunden — Auto-Reconnect ...")
                 _host = _cfg.get('ib_host', '127.0.0.1')
-                _port = int(_cfg.get('ib_port', 7497))
+                _port = int(_cfg.get('ib_port', 7496))
                 reconnected = await _reconnect_ib(ib, _host, _port, stop_event)
                 if reconnected:
                     ib.orderStatusEvent += _on_order_status
                     await ib.reqAllOpenOrdersAsync()
                     await asyncio.sleep(1.0)
                     log("  ✅ IB-State nach Reconnect synchronisiert")
+                    await start_background_streaming(WATCHLIST, ib)
                 else:
                     log("  ❌ Reconnect fehlgeschlagen — nur Exit-Monitoring (ohne IB-Daten)")
 
@@ -2496,10 +3941,11 @@ async def run_bot(stop_event: threading.Event = None):
             # ── Kill-Switch-Check ─────────────────────────────────────────────
             if await check_kill_switch(ib):
                 log(f"  🛑 KILL-SWITCH aktiv ({_kill_switch_reason}) — Scan übersprungen, nur Exit-Monitoring läuft")
-                log(f"  Pause {SCAN_INTERVALL}s ...")
-                for _ in range(SCAN_INTERVALL):
+                for _cd in range(SCAN_INTERVALL, 0, -1):
                     if stop_event and stop_event.is_set():
                         break
+                    if _cd == SCAN_INTERVALL or _cd % 10 == 0:
+                        log(f"  ⏳ Nächster Zyklus in {_cd}s ...")
                     await asyncio.sleep(1)
                 continue
 
@@ -2507,15 +3953,31 @@ async def run_bot(stop_event: threading.Event = None):
             t0 = datetime.now()
             import time as _time
             log(f"   Scanne {len(WATCHLIST)} Symbole ...")
-            ib_price_data: dict = await _yf_stock_scan(WATCHLIST, ib)
+            ib_price_data, _ib_price_count = await _yf_stock_scan(WATCHLIST, ib)
             elapsed = (datetime.now() - t0).total_seconds()
             log(f"   ✅ {len(ib_price_data)}/{len(WATCHLIST)} Preise erhalten ({elapsed:.1f}s)")
 
-            # ── Phase 1c: IV via Cache + yfinance-Fallback (TTL 5min) ──────────
-            # IV ändert sich langsam → Cache verhindert yfinance-Spam jeden Scan-Zyklus
+            # Sicherheitsnetz: wenn Cache leer → Streams wurden wohl nicht (re)initialisiert
+            if len(ib_price_data) == 0 and ib and ib.isConnected():
+                log("  ⚠️  Ticker-Cache leer — starte Hintergrund-Streams neu ...")
+                await start_background_streaming(WATCHLIST, ib)
+                ib_price_data, _ib_price_count = await _yf_stock_scan(WATCHLIST, ib)
+                log(f"   🔄 Nach Stream-Neustart: {len(ib_price_data)}/{len(WATCHLIST)} Preise")
+
+            # Hinweis: das alte dauerhafte Umschalten auf yfinance (_iv_yf_only-Latch) ist
+            # entfernt. Die IV-Quelle wird allein durch die Config 'iv_source' bestimmt, damit
+            # der Bot mit aktivem US-Optionsdaten-Abo durchgehend IB-IV nutzt.
+            global _iv_yf_hits
+
+            # ── Phase 1c: IV via Cache + IB (Tick 106 / ATM-Put) + ggf. yfinance ──
+            # IV ändert sich langsam → Cache (TTL 5min) hält die Anfragelast niedrig.
             import time as _time
             now_ts = _time.time()
             no_iv = [s for s, (_, v) in ib_price_data.items() if v is None]
+            # Frische IB-IV (Tick 106) aus dem Preis-Scan direkt in den Cache spiegeln
+            for sym, (_p, _v) in ib_price_data.items():
+                if _v is not None:
+                    _iv_cache[sym] = (_v, now_ts)
             # Cache-Treffer sofort eintragen
             for sym in list(no_iv):
                 cached = _iv_cache.get(sym)
@@ -2523,18 +3985,24 @@ async def run_bot(stop_event: threading.Event = None):
                     p, _ = ib_price_data[sym]
                     ib_price_data[sym] = (p, cached[0])
                     no_iv.remove(sym)
-            # Nur abgelaufene / unbekannte IV per yfinance holen
+            # Nur fehlende / abgelaufene IV nachholen
             if no_iv:
-                log(f"   IV für {len(no_iv)} Symbole (IB-Greeks primär, yfinance Fallback) ...")
-                _sem_iv = asyncio.Semaphore(3)
+                if _IV_SOURCE == 'ib':
+                    _iv_src = "IB ATM-Put (gepaced)"
+                elif _IV_SOURCE == 'yfinance':
+                    _iv_src = "yfinance Options-Chain"
+                else:
+                    _iv_src = "IB ATM-Put → yfinance-Fallback"
+                log(f"   IV für {len(no_iv)} Symbole ({_iv_src}) ...")
+                _sem_iv = asyncio.Semaphore(max(1, int(_cfg.get('iv_max_concurrent', 3))))
                 async def _iv_fill(sym):
                     async with _sem_iv:
-                        _, yf_iv = await _get_market_data_yf(sym, ib)
-                        await asyncio.sleep(0.4)  # Pause zwischen IV-Anfragen (yfinance Rate-Limit)
-                    if yf_iv is not None:
+                        _known_price = ib_price_data.get(sym, (0.0, None))[0] or 0.0
+                        _, iv_val = await _get_market_data_yf(sym, ib, price_hint=_known_price)
+                    if iv_val is not None:
                         p, _ = ib_price_data[sym]
-                        ib_price_data[sym] = (p, yf_iv)
-                        _iv_cache[sym] = (yf_iv, _time.time())
+                        ib_price_data[sym] = (p, iv_val)
+                        _iv_cache[sym] = (iv_val, _time.time())
                 await asyncio.gather(*[_iv_fill(s) for s in no_iv],
                                      return_exceptions=True)
 
@@ -2542,14 +4010,19 @@ async def run_bot(stop_event: threading.Event = None):
             _sem_news = asyncio.Semaphore(5)
             _sem_sig  = asyncio.Semaphore(4)
 
+            _funnel: dict = {}
+            def _ftrack(gate: str, sym: str): _funnel.setdefault(gate, []).append(sym)
+
             async def scan_symbol(symbol):
                 entry = ib_price_data.get(symbol)
                 if entry is None:
                     log(f"   [{symbol}] ⏳ Keine Preisdaten")
+                    _ftrack('keine_daten', symbol)
                     return None
                 preis, iv = entry
                 if iv is None:
                     log(f"   [{symbol}] ⏳ Kein IV — überspringe")
+                    _ftrack('kein_iv', symbol)
                     return None
 
                 prev_iv  = _iv_memory.get(symbol)
@@ -2559,9 +4032,34 @@ async def run_bot(stop_event: threading.Event = None):
                 async with _sem_news:
                     news_hit, headline = await check_news_trigger(symbol)
 
-                if iv <= MIN_VOLA:
-                    log(f"   [{symbol}] ✗  IV={iv:.1%} (unter {MIN_VOLA:.1%})")
-                    return None
+                # ── IV-Gate: 'rank' (relativ zur Symbol-Historie) oder 'absolute' (Floor) ──
+                if IV_GATE_MODE == 'rank':
+                    _rank = await _get_iv_rank(symbol, iv)
+                    if _rank is None:
+                        # Kein Rank berechenbar (z.B. yfinance-Historie fehlt) → grober Floor
+                        if iv <= MIN_VOLA:
+                            log(f"   [{symbol}] ✗  IV={iv:.1%} (unter {MIN_VOLA:.1%}, Rank n/v)")
+                            _ftrack('iv_floor', symbol)
+                            return None
+                    elif iv <= IV_RANK_ABS_MIN:
+                        # Rank da, aber IV absolut zu dünn → Prämie lohnt nicht
+                        log(f"   [{symbol}] ✗  IV={iv:.1%} | IV-Rank={_rank:.0%} "
+                            f"(unter abs. Minimum {IV_RANK_ABS_MIN:.0%})")
+                        _ftrack('iv_absmin', symbol)
+                        return None
+                    elif _rank < IV_RANK_MIN:
+                        # Das eigentliche Rank-Gate: IV im unteren Bereich der eigenen Historie
+                        log(f"   [{symbol}] ✗  IV={iv:.1%} | IV-Rank={_rank:.0%} "
+                            f"(unter {IV_RANK_MIN:.0%}-Perzentil)")
+                        _ftrack('iv_rank', symbol)
+                        return None
+                    else:
+                        log(f"   [{symbol}] ✓  IV={iv:.1%} | IV-Rank={_rank:.0%}")
+                else:
+                    if iv <= MIN_VOLA:
+                        log(f"   [{symbol}] ✗  IV={iv:.1%} (unter {MIN_VOLA:.1%})")
+                        _ftrack('iv_floor', symbol)
+                        return None
 
                 trigger_reasons = []
                 if iv_spike:
@@ -2570,7 +4068,7 @@ async def run_bot(stop_event: threading.Event = None):
                     trigger_reasons.append(f"News: \"{headline[:60]}\"")
 
                 async with _sem_sig:
-                    sig = await build_bull_put_spread(symbol, preis, iv, ib, news_hit=news_hit, iv_spike=iv_spike)
+                    sig = await build_bull_put_spread(symbol, preis, iv, ib, news_hit=news_hit, iv_spike=iv_spike, _ftrack=_ftrack)
                 if sig:
                     sig['triggers'] = trigger_reasons
                     return sig
@@ -2587,18 +4085,79 @@ async def run_bot(stop_event: threading.Event = None):
             results     = [r for r in results if not isinstance(r, BaseException)]
             all_signals = [s for s in results if s is not None]
             elapsed = (datetime.now() - t0).seconds
-            modus_str = "[DEMO]" if IS_DEMO_MODE else "[LIVE]"
-            log(f"\n   {modus_str} Scan abgeschlossen in {elapsed}s | {len(WATCHLIST)} Symbole gescannt | {len(all_signals)} Signale über IV-Filter")
+            log(f"\n   [LIVE] Scan abgeschlossen in {elapsed}s | {len(WATCHLIST)} Symbole gescannt | {len(all_signals)} Signale über IV-Filter")
 
             # ── Phase 2: Signale filtern und ranken ───────────────────────────
-            # Im Demo-Modus: BS-Schätzungen erlaubt (kein Echtzeit-Feed verfügbar)
             qualified = [
                 s for s in all_signals
-                if (IS_DEMO_MODE or s['praemie_quelle'] != "Black-Scholes (geschätzt)")
+                if s['praemie_quelle'] != "Black-Scholes (geschätzt)"
                 and s.get('credit_ok_hard', True)
                 and s.get('decision') == 'TRADE'
             ]
             qualified.sort(key=lambda s: s['score'], reverse=True)
+
+            for _s2 in all_signals:
+                if _s2 in qualified:
+                    continue
+                if _s2['praemie_quelle'] == "Black-Scholes (geschätzt)":
+                    _ftrack('bs_schatzung', _s2['symbol'])
+                elif not _s2.get('credit_ok_hard', True):
+                    _ftrack('credit_hard', _s2['symbol'])
+                elif _s2.get('decision') != 'TRADE':
+                    _ftrack('score', _s2['symbol'])
+
+            # ── Funnel-Summary ────────────────────────────────────────────────
+            _GATE_LABELS = [
+                ('keine_daten',    'Keine Preisdaten'),
+                ('kein_iv',        'Kein IV'),
+                ('iv_rank',        f'IV-Rank < {IV_RANK_MIN:.0%}'),
+                ('iv_absmin',      f'IV < abs. Minimum ({IV_RANK_ABS_MIN:.0%})'),
+                ('iv_floor',       (f'IV < Floor {MIN_VOLA:.0%} (Rank n/v)'
+                                    if IV_GATE_MODE == 'rank' else f'IV ≤ Hard-Floor ({MIN_VOLA:.0%})')),
+                ('earnings_hard',  'Earnings-HardBlock'),
+                ('keine_strikes',  'Keine IB Strike-Map'),
+                ('dte',            'Kein DTE im Fenster'),
+                ('kein_otm_strike','Kein OTM-Strike'),
+                ('nicht_verbunden','IB nicht verbunden'),
+                ('kein_short',     'Short-Put nicht qualifizierbar'),
+                ('kein_bid_ask',   'Kein Bid/Ask von IB'),
+                ('liquidity',      'Bid/Ask-Spread zu weit'),
+                ('kein_live_bid',  'Kein Live-Bid'),
+                ('kein_live_data', 'Keine Live-Daten'),
+                ('prob_otm',       'P(Win) außerhalb Korridor'),
+                ('prob_max_loss',  'P(MaxVerlust) zu hoch'),
+                ('ev_ratio',       'EV-Ratio zu niedrig'),
+                ('bs_schatzung',   'BS-Schätzung (kein echtes Bid)'),
+                ('credit_hard',    f'Credit < ${MIN_CREDIT_ABS:.0f} (Hard-Gate)'),
+                ('score',          f'Score < {ENTRY_THRESHOLD} (kein TRADE)'),
+            ]
+            _total_out = sum(len(v) for v in _funnel.values())
+            _qual_n    = len(qualified)
+            log(f"\n🔻 GATE-FUNNEL — {len(WATCHLIST)} gescannt | {_total_out} gefiltert | {_qual_n} qualifiziert:")
+            for _gkey, _glabel in _GATE_LABELS:
+                _gsyms = _funnel.get(_gkey, [])
+                if not _gsyms:
+                    continue
+                _sym_str  = ', '.join(_gsyms[:6]) + (f' +{len(_gsyms)-6} weitere' if len(_gsyms) > 6 else '')
+                _dominant = '  💡 Dominantes Gate' if len(_gsyms) > len(WATCHLIST) * 0.25 else ''
+                log(f"   ✗ {len(_gsyms):2d}  {_glabel:<42} {_sym_str}{_dominant}")
+            if _qual_n:
+                _ql_str = ', '.join(s['symbol'] for s in qualified[:8])
+                log(f"   ✅ {_qual_n:2d}  Qualifiziert                              {_ql_str}")
+
+            # Funnel-Daten persistieren (für monatliche Auswertung)
+            try:
+                _funnel_entry = {
+                    'ts':        datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+                    'scanned':   len(WATCHLIST),
+                    'filtered':  _total_out,
+                    'qualified': _qual_n,
+                    'gates':     {k: len(v) for k, v in _funnel.items()},
+                }
+                with open(_FUNNEL_LOG_FILE, 'a', encoding='utf-8') as _ff:
+                    _ff.write(_json.dumps(_funnel_entry, ensure_ascii=False) + '\n')
+            except Exception:
+                pass
 
             # Alle qualifizierten Signale sind handelbar — sortiert nach R/R,
             # Slot-Limit begrenzt natürlich auf die besten N
@@ -2611,6 +4170,7 @@ async def run_bot(stop_event: threading.Event = None):
             open_count   = count_bot_orders()
             slots        = MAX_POSITIONS - open_count
             selected     = []
+            _margin_stop = False
 
             if AUTO_TRADE and slots > 0:
                 # Sektor-Exposure nur aus echten Spread-Positionen zählen
@@ -2620,38 +4180,33 @@ async def run_bot(stop_event: threading.Event = None):
                         sec = SECTOR_MAP.get(s, 'Unbekannt')
                         sector_counts[sec] = sector_counts.get(sec, 0) + 1
 
-                # Margin-Check: reqAccountSummaryAsync → accountValues()-Cache → Demo-Fallback
+                # Margin-Check: IB-Cache (accountValues) — keine neue Subscription pro Zyklus
+                # reqAccountSummaryAsync() erzeugt jedes Mal eine neue IB-Subscription →
+                # Error 322 "Maximum number of account summary requests exceeded" nach wenigen Zyklen.
+                _is_paper_acct = ACCOUNT_ID.upper().startswith('DU')
+                available = 0.0
                 try:
-                    summary = await asyncio.wait_for(ib.reqAccountSummaryAsync(), timeout=10)
-                    av = {v.tag: v.value for v in summary
-                          if v.account == ACCOUNT_ID and v.currency in ('USD', '')}
-                    raw = (av.get('AvailableFunds') or av.get('AvailableFunds-S')
-                           or av.get('NetLiquidation') or '0')
+                    cached_vals = {v.tag: v.value for v in ib.accountValues()
+                                   if v.account == ACCOUNT_ID}
+                    raw = (cached_vals.get('AvailableFunds') or cached_vals.get('AvailableFunds-S')
+                           or cached_vals.get('NetLiquidation') or cached_vals.get('TotalCashValue') or '0')
                     available = float(raw)
-
-                    # Wenn reqAccountSummaryAsync 0 liefert (Demo-API-Verzögerung),
-                    # versuche den IB-internen Cache (accountValues) als zweite Quelle
-                    if available <= 0:
-                        cached_vals = {v.tag: v.value for v in ib.accountValues()
-                                       if v.account == ACCOUNT_ID and v.currency in ('USD', '')}
-                        raw2 = (cached_vals.get('AvailableFunds') or cached_vals.get('TotalCashValue')
-                                or cached_vals.get('NetLiquidation') or '0')
-                        available = float(raw2)
-                        if available > 0:
-                            log(f"  💰 Verfügbare Mittel (Cache): ${available:,.0f}")
-                        elif IS_DEMO_MODE:
-                            log(f"  ⚠️  IBKR liefert $0 im Demo-Modus (API-Verzögerung) — Margin-Check übersprungen")
-                            available = MIN_AVAILABLE_FUNDS  # Kein Block, aber kein fake Kapital
-                        else:
-                            log(f"  ⚠️  Kapital $0 — Live-Konto, Margin-Check wird ausgeführt")
-                    else:
-                        log(f"  💰 Verfügbare Mittel: ${available:,.0f}")
-
-                    if available < MIN_AVAILABLE_FUNDS:
-                        log(f"  ⛔ Margin-Stop: ${available:,.0f} < ${MIN_AVAILABLE_FUNDS:,} Minimum — kein neuer Trade")
-                        tradeable = []
                 except Exception:
                     log(f"  ⚠️  Kapital-Abfrage fehlgeschlagen — überspringe Margin-Check")
+
+                if available <= 0 and _is_paper_acct:
+                    # Paper-Konto: IB liefert oft $0 über API → virtuelles Budget als Fallback
+                    available = 50_000.0
+                    log(f"  ℹ️  Paper-Konto meldet $0 — virtuelles Kapital: ${available:,.0f}")
+                elif available > 0:
+                    log(f"  💰 Verfügbare Mittel: ${available:,.0f}")
+                else:
+                    log(f"  ⚠️  Kapital $0 — Margin-Check wird ausgeführt")
+
+                if available < MIN_AVAILABLE_FUNDS:
+                    log(f"  ⛔ Margin-Stop: ${available:,.0f} < ${MIN_AVAILABLE_FUNDS:,} Minimum — kein neuer Trade")
+                    tradeable = []
+                    _margin_stop = True
 
                 # Daily Trade Budget: Wie viele neue Trades heute noch erlaubt?
                 _today_str   = datetime.now().strftime('%Y-%m-%d')
@@ -2687,6 +4242,10 @@ async def run_bot(stop_event: threading.Event = None):
                     selected.append(sig)
                     sector_counts[sector] = sector_counts.get(sector, 0) + 1
 
+            elif not AUTO_TRADE and tradeable:
+                # Empfehlungs-Modus: beste qualifizierte Signale ohne Auto-Trade auswählen
+                selected = tradeable[:MAX_POSITIONS]
+
             # ── Ranking-Tabelle ausgeben ──────────────────────────────────────
             if all_signals:
                 print_ranking(all_signals, selected)
@@ -2694,12 +4253,13 @@ async def run_bot(stop_event: threading.Event = None):
                 blocked = [s for s in all_signals if s not in tradeable]
                 for s in blocked:
                     reasons = []
-                    if s['praemie_quelle'] == "Black-Scholes (geschätzt)" and not IS_DEMO_MODE:
+                    if _margin_stop:
+                        reasons.append(f"Margin-Stop: Kapital < ${MIN_AVAILABLE_FUNDS:,}")
+                    if s['praemie_quelle'] == "Black-Scholes (geschätzt)":
                         reasons.append("kein echtes Bid (BS-Schätzung) — Live-Modus erfordert echtes Bid")
                     if not s.get('credit_ok_hard', True):
                         _c, _b = s['credit'], s['breite']
-                        _req = max(_b * 100 * MIN_CREDIT_PERCENT, MIN_CREDIT_ABS)
-                        reasons.append(f"Credit ${_c:.0f} < erforderlich ${_req:.0f} (Hard-Gate)")
+                        reasons.append(f"Credit ${_c:.0f} < erforderlich ${MIN_CREDIT_ABS:.0f} (Hard-Gate)")
                     decision = s.get('decision', 'SKIP')
                     score    = s.get('score', 0.0)
                     edge     = s.get('edge', 0.0)
@@ -2746,8 +4306,37 @@ async def run_bot(stop_event: threading.Event = None):
                     _shadow_from_sig(_s, 'blocked', 'exit_retry', f"EXIT_RETRY: {_retry_syms}")
                 selected = []
 
-            # ── EMPFEHLUNGS-MODUS: kein Auto-Trade — menschlicher Filter ────────
-            if selected:
+            # ── Phase 4b: Auto-Trade (Paper) oder Empfehlungs-Modus (Live) ─────
+            if selected and AUTO_TRADE:
+                # Paper-Konto: Orders direkt platzieren
+                log(f"\n{'═'*54}")
+                log(f"  AUTO-TRADE — {len(selected)} Order(s) werden platziert")
+                log(f"{'═'*54}")
+                _write_recommendations_file(selected)
+                for sig in selected:
+                    exp_raw = sig.get('expiry_ib', '')
+                    try:
+                        exp_fmt = f"{exp_raw[:4]}-{exp_raw[4:6]}-{exp_raw[6:]}"
+                    except Exception:
+                        exp_fmt = exp_raw
+                    log(f"  📤 Platziere: {sig['symbol']} "
+                        f"{sig['short_strike']:.0f}/{sig['long_strike']:.0f}P  "
+                        f"{exp_fmt}  Credit ${sig['credit']:.0f}")
+                    try:
+                        ok = await place_order(ib, sig)
+                        if ok:
+                            log(f"  ✅ [{sig['symbol']}] Order übermittelt")
+                            _shadow_from_sig(sig, 'taken', 'auto_trade', 'Auto-Trade platziert')
+                        else:
+                            log(f"  ❌ [{sig['symbol']}] Order fehlgeschlagen")
+                            _shadow_from_sig(sig, 'blocked', 'order_failed', 'place_order returned False')
+                    except Exception as _oe:
+                        log(f"  ❌ [{sig['symbol']}] Order-Fehler: {_oe}")
+                        _shadow_from_sig(sig, 'blocked', 'order_error', str(_oe))
+                log(f"{'═'*54}")
+
+            elif selected:
+                # Live-Konto: nur Empfehlungen anzeigen — kein Auto-Trade
                 log(f"\n{'═'*54}")
                 log(f"  EMPFEHLUNGEN — BITTE MANUELL PRÜFEN UND PLATZIEREN")
                 log(f"{'═'*54}")
@@ -2771,20 +4360,22 @@ async def run_bot(stop_event: threading.Event = None):
                 log(f"{'═'*54}")
                 _write_recommendations_file(selected)
                 log(f"  Gespeichert: {_RECOMMENDATIONS_FILE}")
-                # Shadow-Log: als 'watch' markieren (kein echter Trade)
                 for sig in selected:
                     _shadow_from_sig(sig, 'watch', 'recommendation', 'Empfehlung — manueller Trade erforderlich')
+
             else:
                 log("  Keine Empfehlungen in diesem Zyklus.")
                 _write_recommendations_file([])
 
             # Positionen für Launcher-Anzeige schreiben
             _write_positions_file()
+            await _maybe_flex_reconcile()
 
-            log(f"\n  Pause {SCAN_INTERVALL}s ...")
-            for _ in range(SCAN_INTERVALL):
+            for _cd in range(SCAN_INTERVALL, 0, -1):
                 if stop_event and stop_event.is_set():
                     break
+                if _cd == SCAN_INTERVALL or _cd % 10 == 0:
+                    log(f"\n  ⏳ Nächster Zyklus in {_cd}s ...")
                 await asyncio.sleep(1)
 
     except Exception as e:

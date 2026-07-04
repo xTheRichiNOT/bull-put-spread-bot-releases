@@ -92,6 +92,225 @@ UPDATE_FILES = ["bot.py", "launcher.py", "backtest.py", "shadow_analyze.py",
 
 # Changelog — pro Version eine Liste mit Änderungen (wird im Update-Dialog angezeigt)
 CHANGELOG: dict[str, list[str]] = {
+    "4.2.2": [
+        "🐛  ComboLeg-Regression behoben: alle 4 Bags zurück auf BUY short / SELL long (Fable-5-Fix)",
+        "🐛  Haupt-Entry, Post-Fill-OCA und Close-Pfad standen auf falscher SELL/BUY-Orientierung",
+        "✅  Combo-Wert positiv → Netto-Limit kommt durch → kein Error 201 mehr",
+    ],
+    "4.2.1": [
+        "🐛  Bracket zurück: Entry transmit=False, SL-Kind schaltet das Paket scharf → lmtPrice korrekt übertragen",
+        "🐛  TP/SL wieder als parentId-Kinder — bis zum Fill nicht aktiv im Buch, kein Error 201",
+    ],
+    "4.2.0": [
+        "🐛  Combo-Limit-Fix: NonGuaranteed='0' erzwingt garantiertes Routing — lmtPrice kommt nicht mehr als 0.00 an",
+        "🐛  Error 201 (guaranteed-loss durch 0.00-Limit) damit endgültig behoben",
+    ],
+    "4.1.9": [
+        "⚡  Quote-Retry beim Platzieren: bis zu 3× echten Bid/Ask anfragen bevor Modell-Fallback greift",
+        "✅  Leere Optionsquote durch schlechten Tick führt nicht mehr sofort zum Abbruch",
+        "⚙️  quote_retry_attempts (3) und quote_retry_gap_sec (2.0) in config.json einstellbar",
+    ],
+    "4.1.8": [
+        "🐛  Error 201 final behoben: Entry steht allein (transmit=True), kein simultanes Bracket mehr",
+        "🐛  TP/SL werden NACH dem Fill als OCA-Paar nachgeschoben — kein guaranteed-to-lose mehr",
+        "🐛  _fatal_err_of: Race-Condition zwischen Cancelled-Event und Error-Event behoben",
+    ],
+    "4.1.7": [
+        "🐛  Order-Sanity-Gate: stale/invertierte Quotes erzeugen keine 0.01-Order mehr",
+        "🐛  Error 201 (guaranteed-to-lose) kann nicht mehr durch kaputte Quotes entstehen",
+        "✅  Gate greift auf Paper UND Live — kein Sonderweg mehr für Paper-Konto",
+    ],
+    "4.1.6": [
+        "✨  Trades-Tab: 'IB ↓' Button lädt Trade-Historie direkt von IB Flex — kein Bot-Neustart nötig",
+        "✅  Flex-Daten haben Vorrang vor trade_history.json — IB ist die einzige Wahrheit",
+        "✅  Lokale Intraday-Trades (noch nicht in Flex) werden automatisch ergänzt",
+    ],
+    "4.1.5": [
+        "🐛  IV-Gate: iv_rank und iv_absmin sind jetzt getrennte Funnel-Töpfe — bessere Analyse warum Trades blockiert wurden",
+        "✨  Funnel-Tab zeigt IV-Rank-Gate und IV-Abs-Minimum separat",
+    ],
+    "4.1.4": [
+        "✨  Flex Token + Query-ID jetzt direkt in den Einstellungen eingebbar — kein config.json-Editieren mehr",
+        "✨  Flex Reconcile an/aus per Toggle in der UI",
+    ],
+    "4.1.3": [
+        "✨  IB Flex Web Service: volle Trade-Historie direkt von IB abrufen",
+        "✅  Fehlende Trades (z.B. NFLX) werden automatisch in trade_history.json nachgetragen",
+        "✅  entry_unknown-Einträge werden mit echtem P&L aus Flex korrigiert",
+        "⚙️  Aktivierung: flex_enabled + flex_token in config.json (Query-ID 1546424 vorbelegt)",
+    ],
+    "4.1.2": [
+        "⚡  stock_md_type Default auf 4 (Delayed-Frozen) — kein Typ-1-Probelauf mehr, kein 300er-Schwall beim Start",
+        "✅  Sofort 48/48 Kurse + IB-IV (Tick 106) ohne 10s Wartezeit",
+    ],
+    "4.1.1": [
+        "⚡  IB-IV: Implied Volatility jetzt direkt via Tick 106 aus IB-Streams — kein separater API-Call mehr",
+        "⚡  Pacing-Limiter: verhindert 'Max rate of messages exceeded' bei vielen Symbolen",
+        "✨  iv_source Config: 'ib' | 'auto' | 'yfinance' — ersetzt alten _iv_yf_only Latch",
+    ],
+    "4.1.0": [
+        "🐛  ComboLeg-Fix: Bot platziert jetzt korrekte Bull Put Spreads (SELL Short / BUY Long) statt Bear Put",
+        "🐛  P&L-Fix: Trades ohne bekannten Einstiegspreis zeigen 'unbekannt' statt falsch $0",
+        "🐛  Broker-Reconcile: fehlende Fills werden beim nächsten Start automatisch nachgetragen",
+        "✨  Trend-Filter: Bull Put wird geblockt wenn Preis unter SMA50 und nahe 52W-Tief",
+        "✨  Delta-Fallback (Black-Scholes) wenn IB keine modelGreeks liefert",
+    ],
+    "4.0.3": [
+        "✨  Bracket-Re-Adoption: bestehende TP/SL-Orders werden beim Start wiederhergestellt",
+    ],
+    "3.2.33": [
+        "✨  Entry-Retry: abgelehnte Entry-Orders werden bis zu 3× automatisch neu versucht (60/120/180s Delay)",
+        "✨  Status 'Entry Retry X/3' in Offene Positionen — Exit-Button bleibt erreichbar",
+    ],
+    "3.2.32": [
+        "✨  Status-Spalte: Gecancelt / Offen / Schließt… / Fehler / Verfall OTM klar unterschieden",
+        "✨  TP Hit mit ✓-Haken, Retry in Amber statt Rot, unbekannte Status zeigen Rohwert statt 'Schließt…'",
+    ],
+    "3.2.31": [
+        "🐛  Paper-Konto: Error 201 Combo-Limit — BAG-Order-Schwelle auf 2 gesenkt (IBKR Paper erlaubt max. 2 aktive Riskless/Guaranteed-Loss Combo-Orders gleichzeitig)",
+    ],
+    "3.2.30": [
+        "🐛  Einstellungen-Felder nicht mehr anklickbar behoben — BooleanVar explizit gesetzt statt Konstruktor-Argument (Windows-CTk Bug)",
+    ],
+    "3.2.29": [
+        "🐛  Hard-Gate nutzt jetzt ausschließlich Min. Credit ($) — Prozent-Floor blockiert Dollar-Einstellung nicht mehr",
+    ],
+    "3.2.28": [
+        "✨  Einstellungen: Min. Credit (% Spread-Breite) jetzt konfigurierbar — verhindert dass 18%-Floor den Dollar-Wert übersteuert",
+    ],
+    "3.2.27": [
+        "🐛  fix: import time fehlte in place_order — NameError beim Platzieren behoben",
+        "✨  Akt. P&L wird jetzt direkt aus IB-Portfolio gezogen — auch nach Bot-Neustart ohne bekannten Einstiegspreis",
+    ],
+    "3.2.22": [
+        "🐛  Fenster öffnet wieder — withdraw/deiconify entfernt, after(0) für Maximierung",
+    ],
+    "3.2.21": [
+        "🐛  Shadow-Analyse: platzierte Trades wurden nicht erkannt ('taken' statt 'placed')",
+    ],
+    "3.2.20": [
+        "🐛  Fenster: kein Flackern beim Start mehr — UI wird versteckt gebaut, dann direkt maximiert angezeigt",
+    ],
+    "3.2.19": [
+        "🐛  Analyse: kein zweites Bot-Fenster mehr — läuft jetzt in-process",
+        "🐛  Log: Mausrad-Scroll im Dashboard funktioniert jetzt",
+        "✨  PDF: fpdf2 wird automatisch installiert wenn fehlend",
+        "✨  Backtest: Gesamt-Ergebnis prominent am Ende der Log-Ausgabe",
+    ],
+    "3.2.18": [
+        "✨  Backtest: Min. Score (Entry-Schwelle) jetzt als Parameter in beiden Szenarien",
+    ],
+    "3.2.17": [
+        "✨  Einstellungen: Min. Score in Strategie-Sektion verschoben (kein eigener Abschnitt mehr)",
+    ],
+    "3.2.16": [
+        "✨  Fenster öffnet auf Windows maximiert",
+        "✨  Exit-Dialog im Dark-Mode-Style (kein Windows-Systemdialog mehr)",
+    ],
+    "3.2.15": [
+        "🐛  Update-Fix: Nebendateien-Fehler blockieren Update nicht mehr — nur Kern-Fehler (bot.py/launcher.py) stoppen den Download",
+        "✨  Fenster-Höhe: max 85% der Bildschirmhöhe (kein Überlappen mehr)",
+    ],
+    "3.2.14": [
+        "✨  Fenster öffnet breiter (1100px) — Exit-Button in Positionen-Tab immer sichtbar",
+    ],
+    "3.2.13": [
+        "🐛  Absturz-Fix: _iv_yf_only global-Deklaration vor erster Verwendung in run_bot",
+    ],
+    "3.2.12": [
+        "⚡  IV-Scan Startup: IB wird sofort übersprungen wenn Preise komplett via yfinance kamen — erster Scan deutlich schneller",
+        "✨  Auto-Scroll: standardmäßig aktiv, pausiert nur bei manuellem Scroll nach oben, reaktiviert automatisch beim Runterscrollen ans Ende",
+    ],
+    "3.2.11": [
+        "🐛  Log-Scroll: yview wird jetzt VOR dem Insert geprüft — Auto-Scroll funktioniert wieder korrekt wenn man ganz unten ist",
+        "✨  Fenster öffnet zentriert und passt Höhe automatisch an Bildschirmgröße an",
+        "🐛  Exit-Button sichtbar: Spaltenbreiten reduziert damit der ✕-Button nicht abgeschnitten wird",
+    ],
+    "3.2.10": [
+        "✨  Log-Scroll: automatisches Scrollen stoppt wenn der User nach oben gescrollt hat — Position bleibt erhalten",
+        "✨  Einstellungen: neue Score-Schwelle (Min. Score) konfigurierbar — steuert welche Signale als Trade gewertet werden",
+    ],
+    "3.2.9": [
+        "🐛  Absturz-Fix: UnboundLocalError _iv_yf_only in run_bot — fehlende global-Deklaration behoben",
+    ],
+    "3.2.8": [
+        "⚡  IV-Performance: Bot erkennt nach dem ersten Scan ob IB dauerhaft kein IV liefert — überspringt dann den 10s IB-Warte-Block und holt IV direkt via yfinance (Demo-Account deutlich schneller)",
+        "🐛  IV-Logging: Erfolg/Fehler der yfinance Options-Chain wird jetzt im Log sichtbar ([IV SYM] yf-Chain: IV=XX.X%)",
+    ],
+    "3.2.7": [
+        "🐛  IV-Fallback 3: yfinance Options-Chain als letzter Ausweg wenn IB (Type 1+3) keine Options-Daten liefert",
+    ],
+    "3.2.6": [
+        "🐛  IV-Fetch: Aktienkurs aus yfinance wird direkt übergeben — kein doppelter (leerer) IB-Cache-Lookup mehr",
+    ],
+    "3.2.5": [
+        "🆕  IV-Auto-Erkennung: Bot erkennt automatisch ob OPRA Type 1 verfügbar ist — wechselt dauerhaft auf Type 3 (Delayed) wenn nicht (kein manueller Config-Eintrag nötig)",
+    ],
+    "3.2.3": [
+        "🐛  Bear-Put-Guard: Trade wird abgebrochen wenn Short-Strike ≤ Long-Strike — verhindert versehentliche Bear Put Spreads",
+        "🐛  Entry-Reload-Schwelle: Positionen mit entry_per_share < $0.10 werden neu aus IB geladen (verhindert $0.01-Phantompreise)",
+    ],
+    "3.2.2": [
+        "🆕  Portfolio: Spalte 'Typ' zeigt Bull Put / Bear Put — abgeleitet aus Short/Long-Strike (Positionen- und Trades-Tab)",
+    ],
+    "3.2.1": [
+        "🐛  Keine Preisdaten: yfinance-Fallback für Symbole die IB-Streaming nicht liefert (Demo-Account / Daten-Farm down)",
+    ],
+    "3.2.0": [
+        "🐛  Keine Preisdaten nach Reconnect behoben: Hintergrund-Streams werden nach IB-Reconnect automatisch neu gestartet",
+        "🐛  Sicherheitsnetz: leerer Ticker-Cache beim Scan startet Streams automatisch neu",
+    ],
+    "3.1.9": [
+        "🐛  Error 322 behoben: Kapital-Abfrage nutzt jetzt IB-Cache (accountValues) statt reqAccountSummaryAsync — keine neue Subscription pro Zyklus mehr",
+    ],
+    "3.1.8": [
+        "🐛  Market-Closed-Check jetzt VOR Cancel-Phase — Bracket-Orders bleiben intakt wenn Markt zu ist",
+        "🐛  Position landet in exit_retry bis Marktöffnung statt nackt (ohne TP/SL) zu warten",
+    ],
+    "3.1.7": [
+        "🐛  avgCost=0 (Demo-Konto): Einstiegspreis wird jetzt via reqExecutions aus echten Fill-Daten rekonstruiert statt falschem Limit-Order-Preis",
+    ],
+    "3.1.6": [
+        "🐛  Closing-Race: 'closing'-Status nicht mehr in IB-Sync-Ghost-Cleanup — Exit-Order wird nicht sofort gelöscht",
+        "🐛  Exit-Limit-Fallback: spread_width × 0.80 wenn Einstiegspreis < $0.10 — verhindert $0.01-Orders bei Demo-Konto",
+    ],
+    "3.1.5": [
+        "🆕  Manueller Exit jetzt auch für Status 'error' und 'exit_retry' möglich",
+    ],
+    "3.1.4": [
+        "🐛  min_credit-Einstellung wurde ignoriert (Key-Mismatch min_credit vs min_credit_abs)",
+    ],
+    "3.1.3": [
+        "🐛  Error 201 re-fix: Exit-Limit ×2 (statt ×5) — ×5 löste Price-based Guaranteed-to-Lose aus",
+    ],
+    "3.1.2": [
+        "🐛  Einstellungen nicht editierbar: Safe-Mode war standardmäßig aktiv (gesperrt) — Default jetzt entsperrt",
+    ],
+    "3.1.1": [
+        "🐛  Einstellungen-Speichern schlug fehl wenn max_daily_loss fehlt (leeres Feld → ValueError)",
+    ],
+    "1.0.44": [
+        "🐛  Akt. P&L Crash behoben (UnboundLocalError 'current' wenn IB-Portfolio-Daten vorhanden)",
+        "🐛  CI-Workflow: Release-Build toleriert bereits existierende Releases",
+    ],
+    "1.0.43": [
+        "🆕  Portfolio Chart-Tab: Zeitraum-Filter + Stats jetzt auch im Chart-Tab sichtbar",
+        "🐛  Akt. P&L jetzt direkt aus IB Portfolio-Daten (identisch mit CapTrader) statt eigener Berechnung",
+    ],
+    "1.0.42": [
+        "🐛  OTM-verfallene Positionen landen jetzt korrekt in der Trades-Tabelle (als 'OTM verfallen')",
+        "🐛  Expired-Positionen werden komplett aus dem State entfernt statt nur als 'done' markiert",
+    ],
+    "1.0.41": [
+        "🆕  Portfolio: Zeitraum-Filter + Stats jetzt im Trades-Tab (wo man die Tabelle sieht)",
+        "🆕  Portfolio: Metric-Cards (Broker / Margin / Positionen / P&L) oben in jedem Tab sichtbar",
+        "🐛  Abgelaufene Positionen (DTE < 0) werden jetzt automatisch aus dem State entfernt",
+    ],
+    "1.0.40": [
+        "🆕  Portfolio: drei Tabs oben (Positionen / Chart / Trades) statt geteilter Ansicht",
+        "🐛  0-DTE-Exit: Bot schließt Positionen jetzt automatisch am Verfallstag (Assignment-Risiko vermeiden)",
+        "🐛  UnboundLocalError '_margin_stop' behoben — Bot stürzte bei vollem Portfolio oder Empfehlungs-Modus ab",
+    ],
     "1.0.39": [
         "🐛  Error 201 endgültig behoben: Wenn SL-Order weg ist, wird KEINE neue Closing-Bag-Order platziert",
         "🐛  Closing-Bag (BUY short/SELL long) würde mit TP-Leg (BUY long_put) auf selben Contract kollidieren",
@@ -240,22 +459,24 @@ def _save_prefs(prefs: dict):
 
 DEFAULT_CONFIG = {
     "ib_host":             "127.0.0.1",
-    "ib_port":             7497,
+    "ib_port":             7496,
     "ib_account":          "",
     "min_vola":            0.28,
     "abstand_y":           0.10,
     "min_credit":          70,
+    "min_credit_pct":      0.18,
     "min_risk_reward":     0.20,
     "max_delta":           0.28,
     "max_positions":       8,
     "max_per_sector":      2,
     "scan_intervall":      60,
     "auto_trade":          True,
-    "live_market_data":    False,
     "take_profit_pct":     0.70,
     "stop_loss_mult":      2.0,
     "dte_exit":            0,
     "min_available_funds": 2000,
+    "max_daily_loss":      500,
+    "entry_threshold":     0.60,
 }
 
 def load_config() -> dict:
@@ -322,19 +543,15 @@ IB_SETUP_TEXT = """
 
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- SCHRITT 2 — Konto erstellen (Paper Trading = kostenlos)
+ SCHRITT 2 — Live-Konto bei Interactive Brokers
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-  Paper Trading:  Kostenloses Demokonto mit $1.000.000 Testkapital
-                  → Kein echtes Geld, ideal zum Testen des Bots
-                  → Konto-Nummer beginnt mit "DU"  (z.B. DU1234567)
+  Live Trading:   Echtes Brokerkonto mit echtem Kapital
+                  → Konto-Nummer beginnt mit "U"  (z.B. U1234567)
 
-  Live Trading:   Echtes Brokerkonto
-                  → Konto-Nummer beginnt mit "U"   (z.B. U1234567)
-
-  So erstellst du ein Paper Trading Konto:
+  Konto eröffnen:
   1. Einloggen auf interactivebrokers.com
-  2. Konto → Paper Trading Konto → Paper Trading Konto beantragen
+  2. Konto → Konto eröffnen → Live-Konto
 
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -342,8 +559,7 @@ IB_SETUP_TEXT = """
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
   1. Starte TWS
-  2. Wähle beim Login "Paper Trading" (für Tests)
-     ODER  "Live Trading"  (für echten Handel)
+  2. Wähle beim Login "Live Trading"
   3. Gib deine IB-Zugangsdaten ein
 
 
@@ -362,9 +578,7 @@ IB_SETUP_TEXT = """
 
   Socket Port:
   ┌───────────────────────────────────────────────────────────┐
-  │  TWS Paper Trading          →  Port 7497  (Standard)      │
-  │  TWS Live Trading           →  Port 7496                  │
-  │  IB Gateway Paper           →  Port 4002                  │
+  │  TWS Live Trading           →  Port 7496  (Standard)      │
   │  IB Gateway Live            →  Port 4001                  │
   └───────────────────────────────────────────────────────────┘
 
@@ -381,7 +595,7 @@ IB_SETUP_TEXT = """
   • ODER:  Konto → Kontoauszug → Account-Nummer oben links
 
   Diese Nummer trägst du in den Einstellungen unter
-  "Account-Nummer" ein  (z.B. DU1234567 oder U1234567)
+  "Account-Nummer" ein  (z.B. U1234567)
 
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -394,7 +608,7 @@ IB_SETUP_TEXT = """
   In TWS:  Konto → Konto-Management → Handelsberechtigungen
            → Options → Stufe 2 (oder höher) beantragen
 
-  ℹ  Paper Trading Konten haben Options standardmäßig freigeschaltet
+  ℹ  Bei manchen Konten muss Options-Handel separat beantragt werden (Stufe 2+)
 
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -406,7 +620,7 @@ IB_SETUP_TEXT = """
   ☐  TWS läuft und du bist eingeloggt
   ☐  API ist aktiviert  (Schritt 4)
   ☐  Account-Nummer in Einstellungen eingetragen
-  ☐  Richtiger Port in Einstellungen  (7497 für Paper)
+  ☐  Richtiger Port in Einstellungen  (7496 für TWS Live)
   ☐  "Auto-Trade" in Einstellungen nach Wunsch gesetzt
      (Aus = nur Signale anzeigen,  An = automatisch Orders platzieren)
 
@@ -417,10 +631,10 @@ IB_SETUP_TEXT = """
  HÄUFIGE FEHLER & LÖSUNGEN
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-  ❌  "Connection refused" / "Timeout auf Port 7497"
+  ❌  "Connection refused" / "Timeout auf Port 7496"
       → TWS ist nicht geöffnet oder nicht eingeloggt
       → API nicht aktiviert  (Schritt 4 nochmal prüfen)
-      → Falscher Port  (Paper=7497, Live=7496)
+      → Falscher Port  (TWS Live=7496, Gateway Live=4001)
 
   ❌  "Error 201: Order rejected"
       → "Read-Only API" ist noch aktiviert → deaktivieren!
@@ -579,12 +793,12 @@ class UpdateDialog(ctk.CTkToplevel):
 class SetupWizard(ctk.CTkToplevel):
     """Erststart-Wizard: führt den Kunden durch Platform / Software / Modus / Account."""
 
-    # Port-Matrix: (software, trading_mode) → port
+    # Port-Matrix: (software, modus) → port
     _PORTS = {
-        ("TWS",     "Paper"): 7497,
         ("TWS",     "Live"):  7496,
-        ("Gateway", "Paper"): 4002,
+        ("TWS",     "Paper"): 7497,
         ("Gateway", "Live"):  4001,
+        ("Gateway", "Paper"): 4002,
     }
 
     def __init__(self, parent: ctk.CTk, cfg: dict, on_done):
@@ -603,7 +817,7 @@ class SetupWizard(ctk.CTkToplevel):
         # Wizard-State
         self._platform  = ctk.StringVar(value="Desktop")
         self._software  = ctk.StringVar(value="TWS")
-        self._mode      = ctk.StringVar(value="Paper")
+        self._modus     = ctk.StringVar(value="Live")
         self._account   = ctk.StringVar(value=cfg.get("ib_account", ""))
         self._host      = ctk.StringVar(value=cfg.get("ib_host", "127.0.0.1"))
 
@@ -649,12 +863,11 @@ class SetupWizard(ctk.CTkToplevel):
 
     def _show_step(self):
         self._clear_content()
-        self._step_lbl.configure(text=f"Schritt {self._step + 1} / 4")
+        self._step_lbl.configure(text=f"Schritt {self._step + 1} / 3")
         self._back_btn.configure(state="normal" if self._step > 0 else "disabled")
-        self._next_btn.configure(text="Fertig  ✓" if self._step == 3 else "Weiter →")
+        self._next_btn.configure(text="Fertig  ✓" if self._step == 2 else "Weiter →")
 
-        steps = [self._step_platform, self._step_software,
-                 self._step_mode,     self._step_account]
+        steps = [self._step_platform, self._step_software, self._step_account]
         steps[self._step]()
 
     # ── Step 1: Platform ──────────────────────────────────────────────────────
@@ -691,14 +904,14 @@ class SetupWizard(ctk.CTkToplevel):
             ctk.CTkEntry(self._content, textvariable=self._host,
                          width=200, placeholder_text="z.B. 192.168.1.10").pack(anchor="w")
 
-    # ── Step 2: Software ──────────────────────────────────────────────────────
+    # ── Step 2: Software + Modus ──────────────────────────────────────────────
     def _step_software(self):
         ctk.CTkLabel(self._content,
                      text="Welche IB-Software verwendest du?",
                      font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", pady=(8, 4))
         ctk.CTkLabel(self._content,
                      text="Beide funktionieren mit dem Bot. IB Gateway empfohlen für Hintergrundbetrieb.",
-                     text_color="#94a3b8", font=ctk.CTkFont(size=12)).pack(anchor="w", pady=(0, 16))
+                     text_color="#94a3b8", font=ctk.CTkFont(size=12)).pack(anchor="w", pady=(0, 8))
 
         for val, title, desc in [
             ("TWS",
@@ -713,70 +926,57 @@ class SetupWizard(ctk.CTkToplevel):
             f = ctk.CTkFrame(self._content,
                              fg_color=("#1e293b", "#1e293b"),
                              corner_radius=8)
-            f.pack(fill="x", pady=4)
+            f.pack(fill="x", pady=3)
             rb = ctk.CTkRadioButton(f, text=title, variable=self._software, value=val,
                                     font=ctk.CTkFont(size=13, weight="bold"))
             rb.pack(anchor="w", padx=14, pady=(10, 2))
             ctk.CTkLabel(f, text=desc, text_color="#64748b",
                          font=ctk.CTkFont(size=11), justify="left").pack(anchor="w", padx=32, pady=(0, 10))
 
-    # ── Step 3: Trading Mode ──────────────────────────────────────────────────
-    def _step_mode(self):
-        sw  = self._software.get()
         ctk.CTkLabel(self._content,
-                     text="Paper Trading oder Live Trading?",
-                     font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", pady=(8, 4))
-        ctk.CTkLabel(self._content,
-                     text="Paper Trading empfohlen zum Testen — kein echtes Geld.",
-                     text_color="#94a3b8", font=ctk.CTkFont(size=12)).pack(anchor="w", pady=(0, 16))
-
-        for val, title, desc, color in [
-            ("Paper",
-             "Paper Trading  (Demokonto)",
-             "Kostenloses Testkonto mit $1.000.000 Spielgeld.\n"
-             f"Port: {self._PORTS[(sw, 'Paper')]}",
-             "#166534"),
-            ("Live",
-             "Live Trading  (echtes Geld)",
-             "Echte Orders mit echtem Kapital.\n"
-             f"Port: {self._PORTS[(sw, 'Live')]}  ⚠️  Nur wenn du weißt was du tust!",
-             "#7f1d1d"),
+                     text="Konto-Modus:",
+                     font=ctk.CTkFont(size=13, weight="bold")).pack(anchor="w", pady=(10, 4))
+        for val, title, desc in [
+            ("Live",  "Live Trading",   "Echtes Konto — Orders werden als Empfehlungen angezeigt."),
+            ("Paper", "Paper Trading",  "Simuliertes Konto — Orders werden automatisch platziert."),
         ]:
             f = ctk.CTkFrame(self._content,
                              fg_color=("#1e293b", "#1e293b"),
                              corner_radius=8)
-            f.pack(fill="x", pady=4)
-            rb = ctk.CTkRadioButton(f, text=title, variable=self._mode, value=val,
-                                    font=ctk.CTkFont(size=13, weight="bold"),
-                                    fg_color=color)
+            f.pack(fill="x", pady=3)
+            rb = ctk.CTkRadioButton(f, text=title, variable=self._modus, value=val,
+                                    font=ctk.CTkFont(size=13, weight="bold"))
             rb.pack(anchor="w", padx=14, pady=(10, 2))
             ctk.CTkLabel(f, text=desc, text_color="#64748b",
                          font=ctk.CTkFont(size=11), justify="left").pack(anchor="w", padx=32, pady=(0, 10))
 
-    # ── Step 4: Account ───────────────────────────────────────────────────────
+    # ── Step 3: Account ───────────────────────────────────────────────────────
     def _step_account(self):
-        sw, mode = self._software.get(), self._mode.get()
-        port = self._PORTS[(sw, mode)]
-        prefix = "DU" if mode == "Paper" else "U"
+        sw    = self._software.get()
+        modus = self._modus.get()
+        port  = self._PORTS[(sw, modus)]
+        is_paper = modus == "Paper"
 
         ctk.CTkLabel(self._content,
                      text="Deine IB Account-Nummer",
                      font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", pady=(8, 4))
 
         # Summary box
-        summary = (f"  Software:  {sw}   |   Modus: {mode} Trading   |   Port: {port}\n"
+        summary = (f"  Software:  {sw}   |   Modus: {modus} Trading   |   Port: {port}\n"
                    f"  Host:  {self._host.get()}")
         sf = ctk.CTkFrame(self._content, fg_color=("#0f172a", "#0f172a"), corner_radius=6)
-        sf.pack(fill="x", pady=(0, 16))
+        sf.pack(fill="x", pady=(0, 12))
         ctk.CTkLabel(sf, text=summary, font=ctk.CTkFont(family="Courier", size=11),
                      text_color="#38bdf8", justify="left").pack(padx=12, pady=8)
 
+        hint = "DUxxxxxxx  (Paper-Konto beginnt mit DU)" if is_paper else "Uxxxxxxx  (Live-Konto beginnt mit U)"
+        ph   = "DU1234567" if is_paper else "U1234567"
         ctk.CTkLabel(self._content,
-                     text=f"Account-Nummer  ({prefix}xxxxxxx):",
+                     text=f"Account-Nummer  ({hint}):",
                      font=ctk.CTkFont(size=12)).pack(anchor="w", pady=(4, 2))
         e = ctk.CTkEntry(self._content, textvariable=self._account,
                          width=200, font=ctk.CTkFont(size=13),
-                         placeholder_text=f"{prefix}1234567")
+                         placeholder_text=ph)
         e.pack(anchor="w")
         e.focus()
 
@@ -795,7 +995,7 @@ class SetupWizard(ctk.CTkToplevel):
             self._show_step()
 
     def _next(self):
-        if self._step == 3:
+        if self._step == 2:
             self._finish()
         else:
             self._step += 1
@@ -807,10 +1007,11 @@ class SetupWizard(ctk.CTkToplevel):
             self._err_lbl.configure(text="⚠  Bitte Account-Nummer eingeben.")
             return
 
-        sw, mode = self._software.get(), self._mode.get()
+        sw    = self._software.get()
+        modus = self._modus.get()
         self._cfg["ib_account"] = acct
         self._cfg["ib_host"]    = self._host.get().strip() or "127.0.0.1"
-        self._cfg["ib_port"]    = self._PORTS[(sw, mode)]
+        self._cfg["ib_port"]    = self._PORTS[(sw, modus)]
         save_config(self._cfg)
 
         self._done()
@@ -821,21 +1022,33 @@ class BotLauncher(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title(f"Bull Put Spread Bot  v{VERSION}")
-        self.geometry("960x740")
-        self.minsize(820, 620)
+        self.minsize(1060, 580)
 
         self.cfg           = load_config()
-        self._stop_event   = None
-        self._bot_thread   = None
-        self._queue        = queue_module.Queue()
-        self._running      = False
-        self._start_time   = None   # für Uptime-Counter
+        self._stop_event      = None
+        self._bot_thread      = None
+        self._queue           = queue_module.Queue()
+        self._running         = False
+        self._intentional_stop = False
+        self._start_time   = None   # für Uptime-icker
         self._pulse_state  = False
 
         self.configure(fg_color=C["bg"])
         self._set_icon()
         self._build_ui()
         self._poll_queue()
+
+        # Maximieren nach UI-Build — after(0) stellt sicher dass CTk fertig ist
+        if sys.platform == "win32":
+            self.after(0, lambda: self.state("zoomed"))
+        else:
+            self.update_idletasks()
+            sw = self.winfo_screenwidth()
+            sh = self.winfo_screenheight()
+            w, h = max(1100, min(1280, sw - 80)), min(700, int(sh * 0.85))
+            x = (sw - w) // 2
+            y = (sh - h) // 2
+            self.geometry(f"{w}x{h}+{x}+{y}")
 
         # Erststart-Wizard wenn noch keine Account-Nummer gesetzt
         if not self.cfg.get("ib_account", "").strip():
@@ -1180,6 +1393,34 @@ class BotLauncher(ctk.CTk):
                      text_color=C["muted"])
         self._log_count_lbl.pack(side="right")
 
+        # ── Log-Suche ─────────────────────────────────────────────────────────
+        log_search_bar = ctk.CTkFrame(parent, fg_color=C["surface2"], corner_radius=8)
+        log_search_bar.pack(fill="x", padx=12, pady=(0, 4))
+
+        self._log_search_var = ctk.StringVar()
+        self._log_search_entry = ctk.CTkEntry(
+            log_search_bar, textvariable=self._log_search_var,
+            placeholder_text="Log durchsuchen ...",
+            font=ctk.CTkFont(size=12),
+            fg_color=C["bg"], border_color=C["border"],
+            text_color=C["text"], height=30)
+        self._log_search_entry.pack(side="left", fill="x", expand=True, padx=(8, 6), pady=6)
+
+        self._log_search_count_lbl = ctk.CTkLabel(
+            log_search_bar, text="",
+            font=ctk.CTkFont(family="Courier", size=10),
+            text_color=C["muted"])
+        self._log_search_count_lbl.pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(
+            log_search_bar, text="✕", width=28, height=28,
+            fg_color="transparent", hover_color=C["border"],
+            text_color=C["muted"], corner_radius=6,
+            command=self._clear_log_search).pack(side="left", padx=(0, 6))
+
+        self._log_search_var.trace_add("write", lambda *_: self._apply_log_filter())
+        self._log_search_entry.bind("<Escape>", lambda e: self._clear_log_search())
+
         self._log = ctk.CTkTextbox(
             parent,
             font=ctk.CTkFont(family="Courier", size=12),
@@ -1200,7 +1441,42 @@ class BotLauncher(ctk.CTk):
         tb.tag_configure("blue",   foreground="#60a5fa")
         tb.tag_configure("dim",    foreground="#2d4a6b")
         tb.tag_configure("white",  foreground="#e2e8f0")
-        self._log_lines = 0
+        tb.tag_configure("hidden", elide=True)  # ausgeblendete Zeilen bei aktiver Log-Suche
+        self._log_lines  = 0
+        self._log_search_query = ""
+        self._log_search_hits  = 0
+        self._auto_scroll = True  # An bis User manuell nach oben scrollt
+
+        def _check_at_bottom():
+            self._auto_scroll = tb.yview()[1] >= 0.999
+
+        def _on_log_scroll(event=None):
+            self._log.after(30, _check_at_bottom)
+
+        def _on_mousewheel(event):
+            # Windows: event.delta in Vielfachen von 120; Linux: Button-4/5
+            if event.num == 4:
+                tb.yview_scroll(-3, "units")
+            elif event.num == 5:
+                tb.yview_scroll(3, "units")
+            else:
+                tb.yview_scroll(-1 * (event.delta // 120), "units")
+            self._log.after(30, _check_at_bottom)
+            return "break"  # verhindert doppeltes Scrollen
+
+        for widget in [tb, self._log]:
+            widget.bind("<MouseWheel>", _on_mousewheel, add="+")
+            widget.bind("<Button-4>",   _on_mousewheel, add="+")
+            widget.bind("<Button-5>",   _on_mousewheel, add="+")
+        tb.bind("<KeyPress>", _on_log_scroll)
+        try:
+            for child in self._log.winfo_children():
+                child.bind("<MouseWheel>",      _on_mousewheel, add="+")
+                child.bind("<Button-4>",        _on_mousewheel, add="+")
+                child.bind("<Button-5>",        _on_mousewheel, add="+")
+                child.bind("<ButtonRelease-1>", _on_log_scroll)
+        except Exception:
+            pass
 
     # ── History tab ──────────────────────────────────────────────────────────
 
@@ -1209,19 +1485,111 @@ class BotLauncher(ctk.CTk):
         parent.configure(fg_color=C["surface"])
         self._current_period = "Gesamt"
         self._period_btn_refs: dict[str, ctk.CTkButton] = {}
+        self._portfolio_tab_refs: dict[str, ctk.CTkButton] = {}
+        self._portfolio_sub_frames: dict[str, ctk.CTkFrame] = {}
 
-        # ── PanedWindow: alle drei Bereiche per Maus verschiebbar ────────────
-        self._portfolio_paned = tk.PanedWindow(
-            parent, orient=tk.VERTICAL,
-            bg=C["border"], sashwidth=6, sashrelief="flat",
-            sashpad=0, bd=0, showhandle=False)
-        self._portfolio_paned.pack(fill="both", expand=True)
+        # ── Metric-Cards (gleiche Karten wie Dashboard) ───────────────────────
+        def make_pf_card(parent, title, icon, sub=False):
+            card = ctk.CTkFrame(parent, fg_color=C["surface2"], corner_radius=10)
+            card.pack(side="left", fill="both", expand=True, padx=4)
+            ctk.CTkLabel(card, text=f"{icon}  {title}",
+                         font=ctk.CTkFont(size=9, weight="bold"),
+                         text_color=C["muted"]).pack(anchor="w", padx=10, pady=(8, 0))
+            val_lbl = ctk.CTkLabel(card, text="—",
+                                   font=ctk.CTkFont(size=16, weight="bold"),
+                                   text_color=C["text"])
+            val_lbl.pack(anchor="w", padx=10, pady=(2, 0 if sub else 8))
+            if sub:
+                sub_lbl = ctk.CTkLabel(card, text="",
+                                       font=ctk.CTkFont(size=9),
+                                       text_color=C["muted"])
+                sub_lbl.pack(anchor="w", padx=10, pady=(0, 8))
+                return val_lbl, sub_lbl
+            return val_lbl
 
-        # ── Pane 1: Offene Positionen ─────────────────────────────────────────
-        pane_pos = tk.Frame(self._portfolio_paned, bg=C["bg"])
-        self._portfolio_paned.add(pane_pos, minsize=80)
+        cards_row = ctk.CTkFrame(parent, fg_color="transparent")
+        cards_row.pack(fill="x", padx=10, pady=(10, 6))
+        self._pf_card_broker = make_pf_card(cards_row, "BROKER",          "🔌")
+        self._pf_card_funds  = make_pf_card(cards_row, "MARGIN GEBUNDEN", "💰")
+        self._pf_card_pos    = make_pf_card(cards_row, "POSITIONEN",      "📋")
+        self._pf_card_pnl, self._pf_card_pnl_sub = make_pf_card(
+            cards_row, "P&L GESAMT", "📈", sub=True)
 
-        pos_bar = ctk.CTkFrame(pane_pos, fg_color=C["surface2"], corner_radius=8)
+        # ── Tab-Leiste ────────────────────────────────────────────────────────
+        tab_bar = ctk.CTkFrame(parent, fg_color=C["header"], corner_radius=0, height=44)
+        tab_bar.pack(fill="x")
+        tab_bar.pack_propagate(False)
+
+        for label, key in [("  Positionen  ", "positions"),
+                           ("  Chart  ", "chart"),
+                           ("  Trades  ", "trades")]:
+            btn = ctk.CTkButton(
+                tab_bar, text=label, height=44,
+                fg_color="transparent", hover_color=C["surface2"],
+                text_color=C["muted"], corner_radius=0,
+                border_width=0,
+                font=ctk.CTkFont(size=12),
+                command=lambda k=key: self._show_portfolio_tab(k))
+            btn.pack(side="left")
+            self._portfolio_tab_refs[key] = btn
+
+        # ── Content-Bereich (drei austauschbare Frames) ───────────────────────
+        ctk.CTkFrame(parent, height=2, corner_radius=0,
+                     fg_color=C["border"]).pack(fill="x")
+        content_area = ctk.CTkFrame(parent, fg_color=C["bg"], corner_radius=0)
+        content_area.pack(fill="both", expand=True)
+
+        for key in ["positions", "chart", "trades"]:
+            f = ctk.CTkFrame(content_area, fg_color=C["bg"], corner_radius=0)
+            self._portfolio_sub_frames[key] = f
+
+        # ── Hilfsfunktion: Zeitraum+Stats-Leiste bauen ────────────────────────
+        def build_ctrl_bar(parent, period_refs: dict, lbl_refs: dict):
+            bar = ctk.CTkFrame(parent, fg_color=C["surface2"], corner_radius=8)
+            bar.pack(fill="x", padx=10, pady=(10, 0))
+            pr = ctk.CTkFrame(bar, fg_color="transparent")
+            pr.pack(fill="x", padx=8, pady=(8, 4))
+            ctk.CTkLabel(pr, text="Zeitraum:", font=ctk.CTkFont(size=11),
+                         text_color=C["muted"]).pack(side="left", padx=(0, 8))
+            for lbl in ["1W", "1M", "3M", "6M", "Gesamt"]:
+                active = lbl == "Gesamt"
+                b = ctk.CTkButton(
+                    pr, text=lbl, width=46, height=26,
+                    fg_color=C["accent"] if active else C["surface"],
+                    hover_color="#009e78" if active else C["border"],
+                    text_color="#000000" if active else C["text"],
+                    font=ctk.CTkFont(size=11),
+                    command=lambda l=lbl: self._set_period(l))
+                b.pack(side="left", padx=2)
+                period_refs[lbl] = b
+            ctk.CTkButton(pr, text="↻", width=30, height=26,
+                          fg_color=C["surface"], hover_color=C["border"],
+                          text_color=C["muted"],
+                          command=self._refresh_history).pack(side="right", padx=4)
+            ctk.CTkButton(pr, text="IB ↓", width=52, height=26,
+                          fg_color=C["surface"], hover_color=C["border"],
+                          text_color=C["accent"],
+                          font=ctk.CTkFont(size=11, weight="bold"),
+                          command=self._flex_fetch_manual).pack(side="right", padx=2)
+            sr = ctk.CTkFrame(bar, fg_color="transparent")
+            sr.pack(fill="x", padx=10, pady=(0, 8))
+            lbl_refs["total"]   = ctk.CTkLabel(sr, text="Gesamt: —",
+                font=ctk.CTkFont(size=13, weight="bold"), text_color=C["text"])
+            lbl_refs["total"].pack(side="left", padx=(0, 18))
+            lbl_refs["trades"]  = ctk.CTkLabel(sr, text="0 Trades",
+                font=ctk.CTkFont(size=11), text_color=C["muted"])
+            lbl_refs["trades"].pack(side="left", padx=(0, 18))
+            lbl_refs["winrate"] = ctk.CTkLabel(sr, text="Win: —",
+                font=ctk.CTkFont(size=11), text_color=C["muted"])
+            lbl_refs["winrate"].pack(side="left", padx=(0, 18))
+            lbl_refs["avg"]     = ctk.CTkLabel(sr, text="⌀ P&L: —",
+                font=ctk.CTkFont(size=11), text_color=C["muted"])
+            lbl_refs["avg"].pack(side="left")
+
+        # ── Tab 1: Offene Positionen ──────────────────────────────────────────
+        pos_frame = self._portfolio_sub_frames["positions"]
+
+        pos_bar = ctk.CTkFrame(pos_frame, fg_color=C["surface2"], corner_radius=8)
         pos_bar.pack(fill="x", padx=10, pady=(10, 0))
         ctk.CTkLabel(pos_bar, text="  OFFENE POSITIONEN",
                      font=ctk.CTkFont(size=11, weight="bold"),
@@ -1231,81 +1599,48 @@ class BotLauncher(ctk.CTk):
                                            text_color=C["muted"])
         self._pos_time_lbl.pack(side="right", padx=10)
 
-        pos_cols = ctk.CTkFrame(pane_pos, fg_color=C["header"], corner_radius=0)
+        pos_cols = ctk.CTkFrame(pos_frame, fg_color=C["header"], corner_radius=0)
         pos_cols.pack(fill="x", padx=10, pady=(2, 0))
-        for col, w in [("Symbol", 70), ("Expiry", 90), ("DTE", 45),
-                       ("Short", 65), ("Long", 65),
-                       ("Credit", 70), ("TP-Ziel", 70), ("Akt. P&L", 80), ("Status", 80)]:
+        for col, w in [("Symbol", 70), ("Typ", 75), ("Exp", 55), ("DTE", 40),
+                       ("Short", 60), ("Long", 60),
+                       ("Credit", 65), ("TP-Ziel", 60), ("SL-Ziel", 60), ("Akt. P&L", 75), ("Status", 70)]:
             ctk.CTkLabel(pos_cols, text=col, width=w,
                          font=ctk.CTkFont(size=10, weight="bold"),
                          text_color=C["muted"]).pack(side="left", padx=3, pady=4)
 
         self._pos_scroll = ctk.CTkScrollableFrame(
-            pane_pos, fg_color=C["bg"], corner_radius=0,
+            pos_frame, fg_color=C["bg"], corner_radius=0,
             border_width=1, border_color=C["border"])
         self._pos_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 8))
 
-        # ── Pane 2: Performance + Chart ───────────────────────────────────────
-        pane_chart = tk.Frame(self._portfolio_paned, bg=C["bg"])
-        self._portfolio_paned.add(pane_chart, minsize=100)
+        # ── Tab 2: Chart (Zeitraum + Stats + Canvas) ──────────────────────────
+        chart_frame = self._portfolio_sub_frames["chart"]
+        self._chart_period_btn_refs: dict[str, ctk.CTkButton] = {}
+        self._chart_stat_lbl_refs:   dict[str, ctk.CTkLabel]  = {}
+        build_ctrl_bar(chart_frame, self._chart_period_btn_refs, self._chart_stat_lbl_refs)
 
-        perf = ctk.CTkFrame(pane_chart, fg_color=C["surface2"], corner_radius=8)
-        perf.pack(fill="both", expand=True, padx=10, pady=(0, 6))
-
-        period_row = ctk.CTkFrame(perf, fg_color="transparent")
-        period_row.pack(fill="x", padx=8, pady=(8, 4))
-        ctk.CTkLabel(period_row, text="Zeitraum:",
-                     font=ctk.CTkFont(size=11),
-                     text_color=C["muted"]).pack(side="left", padx=(0, 8))
-
-        for label in ["1W", "1M", "3M", "6M", "Gesamt"]:
-            active = label == "Gesamt"
-            btn = ctk.CTkButton(
-                period_row, text=label, width=46, height=26,
-                fg_color=C["accent"] if active else C["surface"],
-                hover_color="#009e78" if active else C["border"],
-                text_color="#000000" if active else C["text"],
-                font=ctk.CTkFont(size=11),
-                command=lambda l=label: self._set_period(l))
-            btn.pack(side="left", padx=2)
-            self._period_btn_refs[label] = btn
-
-        ctk.CTkButton(period_row, text="↻", width=30, height=26,
-                      fg_color=C["surface"], hover_color=C["border"],
-                      text_color=C["muted"],
-                      command=self._refresh_history).pack(side="right", padx=4)
-
-        stats_row = ctk.CTkFrame(perf, fg_color="transparent")
-        stats_row.pack(fill="x", padx=10, pady=(0, 4))
-        self._lbl_total    = ctk.CTkLabel(stats_row, text="Gesamt: —",
-                                           font=ctk.CTkFont(size=13, weight="bold"),
-                                           text_color=C["text"])
-        self._lbl_total.pack(side="left", padx=(0, 18))
-        self._lbl_trades   = ctk.CTkLabel(stats_row, text="0 Trades",
-                                           font=ctk.CTkFont(size=11),
-                                           text_color=C["muted"])
-        self._lbl_trades.pack(side="left", padx=(0, 18))
-        self._lbl_winrate  = ctk.CTkLabel(stats_row, text="Win: —",
-                                           font=ctk.CTkFont(size=11),
-                                           text_color=C["muted"])
-        self._lbl_winrate.pack(side="left", padx=(0, 18))
-        self._lbl_avg      = ctk.CTkLabel(stats_row, text="⌀ P&L: —",
-                                           font=ctk.CTkFont(size=11),
-                                           text_color=C["muted"])
-        self._lbl_avg.pack(side="left")
+        perf = ctk.CTkFrame(chart_frame, fg_color=C["surface2"], corner_radius=8)
+        perf.pack(fill="both", expand=True, padx=10, pady=(6, 10))
 
         self._chart_canvas = tk.Canvas(perf, bg=C["bg"], highlightthickness=0)
-        self._chart_canvas.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+        self._chart_canvas.pack(fill="both", expand=True, padx=8, pady=8)
         self._chart_canvas.bind("<Configure>", lambda e: self._draw_chart(
             getattr(self, '_last_chart_trades', [])))
 
-        # ── Pane 3: Trade-Tabelle ─────────────────────────────────────────────
-        pane_hist = tk.Frame(self._portfolio_paned, bg=C["bg"])
-        self._portfolio_paned.add(pane_hist, minsize=60)
+        # ── Tab 3: Trades (Zeitraum + Stats + Tabelle) ────────────────────────
+        hist_frame = self._portfolio_sub_frames["trades"]
+        self._period_btn_refs:   dict[str, ctk.CTkButton] = {}
+        self._trades_stat_lbl_refs: dict[str, ctk.CTkLabel]  = {}
+        build_ctrl_bar(hist_frame, self._period_btn_refs, self._trades_stat_lbl_refs)
+        # Haupt-Label-Refs zeigen auf Trades-Tab (Kompatibilität mit _refresh_history)
+        self._lbl_total   = self._trades_stat_lbl_refs["total"]
+        self._lbl_trades  = self._trades_stat_lbl_refs["trades"]
+        self._lbl_winrate = self._trades_stat_lbl_refs["winrate"]
+        self._lbl_avg     = self._trades_stat_lbl_refs["avg"]
 
-        hist_hdr = ctk.CTkFrame(pane_hist, fg_color=C["surface2"], corner_radius=0)
-        hist_hdr.pack(fill="x", padx=10, pady=(0, 0))
-        for col, w in [("Datum", 130), ("Symbol", 70), ("Expiry", 90),
+        hist_hdr = ctk.CTkFrame(hist_frame, fg_color=C["header"], corner_radius=0)
+        hist_hdr.pack(fill="x", padx=10, pady=(4, 0))
+        for col, w in [("Datum", 130), ("Symbol", 70), ("Typ", 75), ("Expiry", 90),
                        ("Short", 65), ("Long", 65),
                        ("Credit", 70), ("Exit", 70), ("P&L", 75), ("Status", 70)]:
             ctk.CTkLabel(hist_hdr, text=col, width=w,
@@ -1313,23 +1648,34 @@ class BotLauncher(ctk.CTk):
                          text_color=C["accent"]).pack(side="left", padx=3, pady=6)
 
         self._history_scroll = ctk.CTkScrollableFrame(
-            pane_hist, fg_color=C["bg"], corner_radius=0,
+            hist_frame, fg_color=C["bg"], corner_radius=0,
             border_width=1, border_color=C["border"])
         self._history_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
-        # Initiale Sash-Positionen: Positionen 22%, Chart 43%, Tabelle 35%
-        def _init_sash():
-            h = self._portfolio_paned.winfo_height()
-            if h > 50:
-                self._portfolio_paned.sash_place(0, 0, int(h * 0.22))
-                self._portfolio_paned.sash_place(1, 0, int(h * 0.65))
-            else:
-                self.after(100, _init_sash)
-        self.after(300, _init_sash)
+        # Positionen-Tab als Standard
+        self._show_portfolio_tab("positions")
 
         self._refresh_history()
         self._refresh_positions()
         self._auto_refresh_history()
+
+    def _set_card(self, name: str, **kw):
+        """Aktualisiert Dashboard- und Portfolio-Card gleichzeitig."""
+        for attr in (f'_card_{name}', f'_pf_card_{name}'):
+            w = getattr(self, attr, None)
+            if w is not None:
+                w.configure(**kw)
+
+    def _show_portfolio_tab(self, key: str):
+        for k, f in self._portfolio_sub_frames.items():
+            f.pack_forget()
+        self._portfolio_sub_frames[key].pack(fill="both", expand=True)
+        for k, btn in self._portfolio_tab_refs.items():
+            active = k == key
+            btn.configure(
+                fg_color=C["surface2"] if active else "transparent",
+                text_color=C["accent"] if active else C["muted"],
+                font=ctk.CTkFont(size=12, weight="bold" if active else "normal"))
 
     # ── Hilfsmethode: Trades nach Zeitraum filtern ────────────────────────────
 
@@ -1350,12 +1696,14 @@ class BotLauncher(ctk.CTk):
 
     def _set_period(self, period: str):
         self._current_period = period
-        for label, btn in self._period_btn_refs.items():
-            active = label == period
-            btn.configure(
-                fg_color=C["accent"] if active else C["surface"],
-                hover_color="#009e78" if active else C["border"],
-                text_color="#000000" if active else C["text"])
+        for refs in (self._period_btn_refs,
+                     getattr(self, '_chart_period_btn_refs', {})):
+            for label, btn in refs.items():
+                active = label == period
+                btn.configure(
+                    fg_color=C["accent"] if active else C["surface"],
+                    hover_color="#009e78" if active else C["border"],
+                    text_color="#000000" if active else C["text"])
         self._refresh_history()
 
     # ── P&L-Chart auf Canvas zeichnen ─────────────────────────────────────────
@@ -1451,7 +1799,7 @@ class BotLauncher(ctk.CTk):
 
         # ── Metric-Karten aus positions.json befüllen ─────────────────────────
         open_pos = [p for p in positions if p.get("status") != "done"]
-        self._card_pos.configure(
+        self._set_card('pos',
             text=str(len(open_pos)) if open_pos else "0",
             text_color=C["accent"] if open_pos else C["muted"])
 
@@ -1460,11 +1808,9 @@ class BotLauncher(ctk.CTk):
                     - p.get("entry_per_share", 0))) * 100
             for p in open_pos)
         if open_pos:
-            self._card_funds.configure(
-                text=f"${margin_used:,.0f}",
-                text_color=C["amber"])
+            self._set_card('funds', text=f"${margin_used:,.0f}", text_color=C["amber"])
         else:
-            self._card_funds.configure(text="$0", text_color=C["muted"])
+            self._set_card('funds', text="$0", text_color=C["muted"])
 
         # Unrealized P&L aus positions.json (vom Bot in monitor_exits berechnet)
         upnl_vals = [p.get("unrealized_pnl") for p in open_pos if p.get("unrealized_pnl") is not None]
@@ -1489,24 +1835,118 @@ class BotLauncher(ctk.CTk):
             row = ctk.CTkFrame(self._pos_scroll, fg_color=row_col, corner_radius=5)
             row.pack(fill="x", padx=4, pady=2)
             lbl(row, p.get("symbol", "–"), 70, C["accent"])
-            lbl(row, p.get("expiry", "–"), 90)
+            _ss = p.get("short_strike", 0) or 0
+            _ls = p.get("long_strike",  0) or 0
+            _typ = "Bull Put" if _ss > _ls else ("Bear Put" if _ls > _ss else "Put Spread")
+            lbl(row, _typ, 75, "#a78bfa")
+            _exp_raw = p.get("expiry", "–")
+            try:
+                from datetime import datetime as _dtp
+                _exp_fmt = _dtp.strptime(_exp_raw, '%Y-%m-%d').strftime('%d.%b')
+            except Exception:
+                _exp_fmt = _exp_raw
+            lbl(row, _exp_fmt, 55)
             dte = p.get("dte", 0)
             dte_col = "#ef4444" if dte <= 7 else ("#f59e0b" if dte <= 21 else C["text"])
-            lbl(row, f"{dte}d", 45, dte_col)
-            lbl(row, f"${p.get('short_strike', 0):.0f}", 65)
-            lbl(row, f"${p.get('long_strike', 0):.0f}", 65)
-            lbl(row, f"${p.get('entry_per_share', 0)*100:.0f}", 70, "#4ade80")
-            lbl(row, f"${p.get('tp_target', 0)*100:.0f}", 70, "#60a5fa")
+            lbl(row, f"{dte}d", 40, dte_col)
+            lbl(row, f"${p.get('short_strike', 0):.0f}", 60)
+            lbl(row, f"${p.get('long_strike', 0):.0f}", 60)
+            _entry_disp = p.get('entry_per_share', 0) or 0
+            lbl(row, f"${_entry_disp*100:.0f}" if _entry_disp > 0 else "—", 65, "#4ade80" if _entry_disp > 0 else C["dim"])
+            _tp_disp = p.get('tp_target', 0) or 0
+            lbl(row, f"${_tp_disp*100:.0f}" if _tp_disp > 0 else "—", 60, "#60a5fa" if _tp_disp > 0 else C["dim"])
+            _sl_disp = p.get('sl_target', 0) or 0
+            lbl(row, f"${_sl_disp*100:.0f}" if _sl_disp > 0 else "—", 60, "#f87171" if _sl_disp > 0 else C["dim"])
             upnl = p.get("unrealized_pnl")
             if upnl is not None:
                 upnl_col = "#4ade80" if upnl >= 0 else "#ef4444"
                 upnl_txt = f"{'+'if upnl>=0 else ''}${upnl:,.0f}"
             else:
                 upnl_col, upnl_txt = C["dim"], "—"
-            lbl(row, upnl_txt, 80, upnl_col)
-            status_col = "#4ade80" if status == "open" else "#f59e0b"
-            status_txt = "Aktiv" if status == "open" else "Schließt"
-            lbl(row, status_txt, 80, status_col)
+            lbl(row, upnl_txt, 75, upnl_col)
+            close_reason = p.get("close_reason", "")
+            if status == "open":
+                status_txt, status_col = "Offen", "#4ade80"
+            elif status == "entry_retry":
+                _erc = p.get("entry_retry_count", 1)
+                status_txt, status_col = f"Entry Retry {_erc}/3", "#f59e0b"
+            elif status == "cancelled":
+                status_txt, status_col = "Gecancelt", C["dim"]
+            elif status == "failed":
+                status_txt, status_col = "Fehler", "#ef4444"
+            elif status == "expired_otm":
+                status_txt, status_col = "Verfall OTM", "#f59e0b"
+            elif status == "error":
+                status_txt, status_col = "Manuell!", "#ff0000"
+            elif status == "exit_retry":
+                status_txt, status_col = "Retry…", "#f59e0b"
+            elif close_reason == "TP_HIT":
+                status_txt, status_col = "TP Hit ✓", "#34d399"
+            elif "SL" in close_reason:
+                status_txt, status_col = "SL Exit", "#ef4444"
+            elif "EXPIRY" in close_reason:
+                status_txt, status_col = "Verfall", "#f59e0b"
+            elif "DTE" in close_reason:
+                status_txt, status_col = "21d Exit", "#f59e0b"
+            elif close_reason == "MANUAL_EXIT":
+                status_txt, status_col = "Manuell", "#a78bfa"
+            elif close_reason == "RETRY_EXIT":
+                status_txt, status_col = "Schließt…", "#f59e0b"
+            elif status == "closing":
+                status_txt, status_col = "Schließt…", "#f59e0b"
+            else:
+                status_txt, status_col = status or "—", C["dim"]
+            lbl(row, status_txt, 70, status_col)
+
+            # Exit-Button: für aktive Positionen und Fehler-/Retry-Status
+            if status in ("open", "error", "exit_retry", "entry_retry"):
+                sym_ref = p.get("symbol", "")
+                def _make_exit_fn(sym):
+                    def _do_exit():
+                        dlg = ctk.CTkToplevel(self)
+                        dlg.title("Position schließen")
+                        dlg.geometry("360x150")
+                        dlg.resizable(False, False)
+                        dlg.configure(fg_color=C["surface"])
+                        dlg.grab_set()
+                        dlg.lift()
+                        ctk.CTkLabel(
+                            dlg,
+                            text=f"⚠️  {sym}: Position jetzt manuell schließen?\n"
+                                 f"Der Bot sendet eine Exit-Order an IB.",
+                            font=ctk.CTkFont(size=13, weight="bold"),
+                            text_color=C["amber"],
+                            justify="center",
+                        ).pack(pady=(22, 14))
+                        btn_frame = ctk.CTkFrame(dlg, fg_color="transparent")
+                        btn_frame.pack()
+                        def _confirm(s=sym):
+                            dlg.destroy()
+                            cmd_file = os.path.join(_BASE, "close_commands.json")
+                            try:
+                                cmds = []
+                                if os.path.exists(cmd_file):
+                                    with open(cmd_file) as _f:
+                                        cmds = json.load(_f)
+                                if s not in cmds:
+                                    cmds.append(s)
+                                with open(cmd_file, "w") as _f:
+                                    json.dump(cmds, _f)
+                            except Exception:
+                                pass
+                        ctk.CTkButton(btn_frame, text="Ja, schließen", width=140, height=34,
+                                      fg_color="#dc2626", hover_color="#b91c1c",
+                                      command=_confirm).pack(side="left", padx=8)
+                        ctk.CTkButton(btn_frame, text="Abbrechen", width=140, height=34,
+                                      fg_color=C["surface2"], hover_color=C["header"],
+                                      command=dlg.destroy).pack(side="left", padx=8)
+                    return _do_exit
+                ctk.CTkButton(
+                    row, text="✕ Exit", width=72, height=22,
+                    fg_color="#7f1d1d", hover_color="#991b1b",
+                    text_color="white", font=ctk.CTkFont(size=10, weight="bold"),
+                    command=_make_exit_fn(sym_ref)
+                ).pack(side="left", padx=(4, 2), pady=3)
 
     # ── Trade-History aktualisieren ───────────────────────────────────────────
 
@@ -1514,15 +1954,7 @@ class BotLauncher(ctk.CTk):
         for w in self._history_scroll.winfo_children():
             w.destroy()
 
-        history_file = os.path.join(_BASE, "trade_history.json")
-        all_trades = []
-        if os.path.exists(history_file):
-            try:
-                with open(history_file) as f:
-                    all_trades = json.load(f)
-            except Exception:
-                pass
-
+        all_trades = self._load_trades()
         trades = self._filter_trades_by_period(all_trades)
 
         # Stats aktualisieren
@@ -1533,13 +1965,21 @@ class BotLauncher(ctk.CTk):
         pnl_col = "#4ade80" if total_pnl >= 0 else "#ef4444"
         sign = "+" if total_pnl >= 0 else ""
 
-        self._lbl_total.configure(
-            text=f"Gesamt: {sign}${total_pnl:,.0f}", text_color=pnl_col)
-        self._lbl_trades.configure(text=f"{len(trades)} Trades")
-        self._lbl_winrate.configure(
-            text=f"Win: {win_rate:.0f}%" if trades else "Win: —")
-        self._lbl_avg.configure(
-            text=f"⌀ ${avg_pnl:+.0f}" if trades else "⌀ P&L: —")
+        _stat_vals = {
+            "total":   (f"Gesamt: {sign}${total_pnl:,.0f}", pnl_col),
+            "trades":  (f"{len(trades)} Trades", None),
+            "winrate": (f"Win: {win_rate:.0f}%" if trades else "Win: —", None),
+            "avg":     (f"⌀ ${avg_pnl:+.0f}" if trades else "⌀ P&L: —", None),
+        }
+        for refs in (self._trades_stat_lbl_refs,
+                     getattr(self, '_chart_stat_lbl_refs', {})):
+            for key, (txt, col) in _stat_vals.items():
+                lbl = refs.get(key)
+                if lbl:
+                    kw = {"text": txt}
+                    if col:
+                        kw["text_color"] = col
+                    lbl.configure(**kw)
 
         self._draw_chart(trades)
 
@@ -1551,19 +1991,17 @@ class BotLauncher(ctk.CTk):
 
         sign_c = "+" if total_combined >= 0 else ""
         col_c  = "#4ade80" if total_combined >= 0 else "#ef4444"
-        self._card_pnl.configure(
-            text=f"{sign_c}${total_combined:,.0f}",
-            text_color=col_c)
+        self._set_card('pnl', text=f"{sign_c}${total_combined:,.0f}", text_color=col_c)
 
         if has_unreal:
             sign_r = "+" if total_real >= 0 else ""
             sign_u = "+" if unrealized >= 0 else ""
-            self._card_pnl_sub.configure(
+            self._set_card('pnl_sub',
                 text=f"Real: {sign_r}${total_real:,.0f}  |  Offen: {sign_u}${unrealized:,.0f}",
                 text_color=C["muted"])
         else:
             sign_r = "+" if total_real >= 0 else ""
-            self._card_pnl_sub.configure(
+            self._set_card('pnl_sub',
                 text=f"Real: {sign_r}${total_real:,.0f}  |  Offen: —",
                 text_color=C["muted"])
 
@@ -1586,6 +2024,10 @@ class BotLauncher(ctk.CTk):
             row.pack(fill="x", padx=4, pady=2)
             lbl(row, t.get("closed_at", "–"), 130)
             lbl(row, t.get("symbol", "–"), 70, C["accent"])
+            _tss = t.get("short_strike", 0) or 0
+            _tls = t.get("long_strike",  0) or 0
+            _ttyp = "Bull Put" if _tss > _tls else ("Bear Put" if _tls > _tss else "Put Spread")
+            lbl(row, _ttyp, 75, "#a78bfa")
             lbl(row, t.get("expiry", "–"), 90)
             lbl(row, f"${t.get('short_strike', 0):.0f}", 65)
             lbl(row, f"${t.get('long_strike', 0):.0f}", 65)
@@ -1593,8 +2035,186 @@ class BotLauncher(ctk.CTk):
             lbl(row, f"${t.get('exit_per_share', 0):.2f}", 70, "#f87171")
             pnl_str = f"{'+'if pnl>=0 else ''}${pnl:,.0f}"
             lbl(row, pnl_str, 75, "#4ade80" if pnl >= 0 else "#ef4444")
-            status = t.get("status", "–")
-            lbl(row, status, 70, "#4ade80" if status == "done" else "#f59e0b")
+            status       = t.get("status", "–")
+            close_reason = t.get("close_reason", "")
+            entry_h      = t.get("entry_per_share", 0)
+            pnl_h        = t.get("pnl", 0)
+            pnl_pct_h    = round(pnl_h / (entry_h * 100) * 100) if entry_h > 0 else 0
+            pct_sign     = "+" if pnl_pct_h >= 0 else ""
+            if status == "expired_otm":
+                status_txt, status_col = "Verfallen", "#4ade80"
+            elif close_reason == "TP_HIT":
+                status_txt = f"TP {pct_sign}{pnl_pct_h:.0f}%"
+                status_col = "#4ade80"
+            elif "SL" in close_reason:
+                status_txt = f"SL {pct_sign}{pnl_pct_h:.0f}%"
+                status_col = "#ef4444"
+            elif any(x in close_reason for x in ("DTE", "EXPIRY", "RETRY")):
+                status_txt = f"DTE {pct_sign}{pnl_pct_h:.0f}%"
+                status_col = "#f59e0b"
+            elif close_reason == "MANUAL_EXIT":
+                status_txt = f"Manuell {pct_sign}{pnl_pct_h:.0f}%"
+                status_col = "#a78bfa"
+            elif pnl_h >= 0:
+                status_txt, status_col = f"+{pnl_pct_h:.0f}%", "#4ade80"
+            else:
+                status_txt, status_col = f"{pnl_pct_h:.0f}%", "#ef4444"
+            lbl(row, status_txt, 80, status_col)
+
+    # ── IB Flex: direkt aus IB laden ─────────────────────────────────────────
+
+    def _flex_fetch_manual(self):
+        """Button 'IB ↓': Flex im Hintergrund abrufen, dann Trades-Tab refreshen."""
+        cfg = self.cfg
+        if not (cfg.get("flex_enabled") and cfg.get("flex_token") and cfg.get("flex_query_id")):
+            self._save_lbl.configure(
+                text="⚠  Flex nicht konfiguriert — Einstellungen → IB Flex Web Service",
+                text_color=C["amber"])
+            self.after(4000, lambda: self._save_lbl.configure(text=""))
+            return
+        threading.Thread(target=self._flex_fetch_bg, daemon=True).start()
+
+    def _flex_fetch_bg(self):
+        """Hintergrund-Thread: Flex-API abrufen, flex_cache.json schreiben, UI aktualisieren."""
+        import time as _t, xml.etree.ElementTree as _ET
+        self.after(0, lambda: self._save_lbl.configure(
+            text="  🔄  Lade Trade-Historie von IB Flex...", text_color=C["accent2"]))
+
+        FLEX_BASE = "https://gdcdyn.interactivebrokers.com/Universal/servlet/FlexStatementService"
+        token = str(self.cfg.get("flex_token", "")).strip()
+        qid   = str(self.cfg.get("flex_query_id", "")).strip()
+
+        def _get(url):
+            req = urllib.request.Request(url, headers={"User-Agent": "bot-flex/1.0"})
+            with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as r:
+                return r.read().decode("utf-8", "replace")
+
+        try:
+            r1 = _get(f"{FLEX_BASE}.SendRequest?t={token}&q={qid}&v=3")
+            root = _ET.fromstring(r1)
+            if (root.findtext("Status") or "").strip() != "Success":
+                err = f"{root.findtext('ErrorCode') or ''} {root.findtext('ErrorMessage') or ''}".strip()
+                self.after(0, lambda e=err: self._save_lbl.configure(
+                    text=f"  ❌  Flex Fehler: {e}", text_color=C["red"]))
+                return
+            ref  = (root.findtext("ReferenceCode") or "").strip()
+            base = (root.findtext("Url") or f"{FLEX_BASE}.GetStatement").strip()
+
+            stmt = None
+            for _ in range(12):
+                _t.sleep(3)
+                s = _get(f"{base}?t={token}&q={ref}&v=3")
+                if "<FlexQueryResponse" in s:
+                    stmt = s
+                    break
+            if not stmt:
+                self.after(0, lambda: self._save_lbl.configure(
+                    text="  ❌  Flex: Timeout beim Abrufen", text_color=C["red"]))
+                return
+
+            sroot  = _ET.fromstring(stmt)
+            groups: dict = {}
+            for tr in sroot.iter("Trade"):
+                if tr.get("assetCategory") != "OPT" or \
+                   (tr.get("putCall") or "").upper() not in ("P", "PUT"):
+                    continue
+                try:
+                    strike = float(tr.get("strike") or 0)
+                    qty    = float(tr.get("quantity") or 0)
+                    cash   = float(tr.get("proceeds") or 0) + float(tr.get("ibCommission") or 0)
+                except (TypeError, ValueError):
+                    continue
+                und = tr.get("underlyingSymbol") or tr.get("symbol") or ""
+                exp = (tr.get("expiry") or "")[:8]
+                if not und or not exp:
+                    continue
+                when = (tr.get("dateTime") or tr.get("tradeDate") or "").replace("T", " ")
+                g = groups.setdefault((und, exp), {"cash": 0.0, "legs": {}, "last": "", "n": 0,
+                                                    "buysell": []})
+                g["cash"] += cash
+                g["legs"][strike] = g["legs"].get(strike, 0.0) + qty
+                g["n"] += 1
+                if str(when) > g["last"]:
+                    g["last"] = str(when)
+
+            flex_trades = []
+            for (und, exp), g in groups.items():
+                if g["n"] == 0 or any(abs(q) > 1e-6 for q in g["legs"].values()):
+                    continue
+                strikes = sorted(g["legs"].keys())
+                exp_fmt = f"{exp[:4]}-{exp[4:6]}-{exp[6:8]}" if len(exp) == 8 else exp
+                when = g["last"]
+                try:
+                    d = str(when).replace(";", " ")
+                    if len(d) >= 8 and d[:8].isdigit():
+                        when = (f"{d[:4]}-{d[4:6]}-{d[6:8]}"
+                                + (f" {d[9:11]}:{d[11:13]}" if len(d) >= 13 else ""))
+                except Exception:
+                    pass
+                flex_trades.append({
+                    "symbol":          und,
+                    "expiry":          exp_fmt,
+                    "short_strike":    strikes[-1] if strikes else 0,
+                    "long_strike":     strikes[0]  if strikes else 0,
+                    "entry_per_share": None,
+                    "exit_per_share":  None,
+                    "pnl":             round(g["cash"], 2),
+                    "entry_unknown":   False,
+                    "status":          "reconciled",
+                    "close_reason":    "flex",
+                    "closed_at":       when,
+                    "source":          "flex",
+                })
+
+            cache_path = os.path.join(_BASE, "flex_cache.json")
+            with open(cache_path, "w") as _f:
+                json.dump(flex_trades, _f, indent=2)
+
+            n = len(flex_trades)
+            self.after(0, lambda: self._save_lbl.configure(
+                text=f"  ✅  {n} geschlossene Spread(s) von IB geladen", text_color=C["green"]))
+            self.after(0, self._refresh_history)
+            self.after(5000, lambda: self._save_lbl.configure(text=""))
+
+        except Exception as e:
+            self.after(0, lambda err=str(e): self._save_lbl.configure(
+                text=f"  ❌  Flex: {err}", text_color=C["red"]))
+
+    def _load_trades(self) -> list:
+        """Ladet Trade-Historie: Flex-Cache (IB) hat Vorrang, trade_history.json als Ergänzung."""
+        flex_cache = os.path.join(_BASE, "flex_cache.json")
+        local_file = os.path.join(_BASE, "trade_history.json")
+
+        flex_trades: list = []
+        if os.path.exists(flex_cache):
+            try:
+                with open(flex_cache) as f:
+                    flex_trades = json.load(f)
+            except Exception:
+                pass
+
+        local_trades: list = []
+        if os.path.exists(local_file):
+            try:
+                with open(local_file) as f:
+                    local_trades = json.load(f)
+            except Exception:
+                pass
+
+        if not flex_trades:
+            return local_trades
+
+        # Flex ist primär — lokale Trades ergänzen nur wenn nicht in Flex vorhanden
+        def _key(t):
+            exp = str(t.get("expiry", "")).replace("-", "")[:8]
+            return (t.get("symbol", ""), exp)
+
+        flex_keys = {_key(t) for t in flex_trades}
+        merged = list(flex_trades)
+        for t in local_trades:
+            if _key(t) not in flex_keys:
+                merged.append(t)
+        return merged
 
     # ── Auto-Refresh alle 15s ─────────────────────────────────────────────────
 
@@ -1612,7 +2232,8 @@ class BotLauncher(ctk.CTk):
         parent.configure(fg_color=C["surface"])
 
         # ── Sicherer-Modus Header ─────────────────────────────────────────────
-        self._safe_mode_var = ctk.BooleanVar(value=True)   # default: gesperrt
+        self._safe_mode_var = ctk.BooleanVar()
+        self._safe_mode_var.set(False)   # explizit nach Erstellung setzen (Windows-CTk Bug)
         self._input_widgets: list = []
 
         safe_bar = ctk.CTkFrame(parent, fg_color=C["surface2"],
@@ -1622,9 +2243,9 @@ class BotLauncher(ctk.CTk):
 
         self._safe_mode_lbl = ctk.CTkLabel(
             safe_bar,
-            text="🔒  Sicherer Modus — Einstellungen gesperrt",
+            text="🔓  Einstellungen bearbeitbar",
             font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=C["amber"])
+            text_color=C["green"])
         self._safe_mode_lbl.pack(side="left", padx=14)
 
         ctk.CTkCheckBox(safe_bar, text="Sicherer Modus",
@@ -1684,12 +2305,12 @@ class BotLauncher(ctk.CTk):
                          font=ctk.CTkFont(size=12)).grid(
                 row=self._row, column=0, sticky="w", padx=(6, 16), pady=3)
             options = [
-                "7497  (TWS Paper Trading)",
                 "7496  (TWS Live Trading)",
-                "4002  (IB Gateway Paper)",
+                "7497  (TWS Paper Trading)",
                 "4001  (IB Gateway Live)",
+                "4002  (IB Gateway Paper)",
             ]
-            cur = str(self.cfg.get(key, 7497))
+            cur = str(self.cfg.get(key, 7496))
             default = next((o for o in options if o.startswith(cur)), options[0])
             var = ctk.StringVar(value=default)
             m = ctk.CTkOptionMenu(scroll, values=options, variable=var, width=230,
@@ -1715,19 +2336,22 @@ class BotLauncher(ctk.CTk):
         field("Host",           "ib_host",    tip="Normalerweise 127.0.0.1 — nicht ändern")
         port_field("Port",      "ib_port")
         field("Account-Nummer", "ib_account", width=160,
-              tip="z.B. DU1234567 (Paper) oder U1234567 (Live)")
+              tip="z.B. U1234567")
 
         section("Risiko-Management")
-        field("Max. gleichzeitige Positionen",  "max_positions",       tip="Empfohlen: 6–10")
+        field("Max. gleichzeitige Positionen",  "max_positions",       tip="Empfohlen: 4 (IB Combo-Limit)")
         field("Max. Positionen pro Sektor",     "max_per_sector",      tip="Verhindert Klumpenrisiko (empfohlen: 2)")
         field("Min. Kapitalreserve ($)",         "min_available_funds", tip="Kein neuer Trade wenn Konto darunter fällt")
+        field("Max. Tagesverlust ($)",           "max_daily_loss",      tip="Kill-Switch: kein neuer Trade wenn Tages-P&L unter diesen Wert fällt (0 = deaktiviert)")
 
         section("Strategie")
         field("Min. Implied Volatility (IV)",   "min_vola",        tip="0.28 = 28%  — IV-Filter für genug Prämie")
         field("OTM-Abstand Short Strike",       "abstand_y",       tip="0.10 = 10% unter aktuellem Kurs")
         field("Min. Credit pro Kontrakt ($)",   "min_credit",      tip="Empfohlen: 70–100 $")
+        field("Credit Score-Normierung (%)",   "min_credit_pct",  tip="0.18 = 18% — nur für Score-Berechnung, kein Hard-Gate")
         field("Min. Risk/Reward Ratio",         "min_risk_reward", tip="0.20 = Prämie ≥ 20% des max. Risikos")
         field("Max. Delta Short-Put",           "max_delta",       tip="0.28 = Short-Put max. 28% Ausübungswahrsch.")
+        field("Min. Score (Entry-Schwelle)",    "entry_threshold", tip="0.60 = nur Trades mit Score ≥ 0.60 | höher = selektiver, weniger Trades")
         field("Scan-Intervall (Sekunden)",      "scan_intervall",  tip="Alle X Sekunden neu scannen")
 
         section("Exit-Regeln")
@@ -1737,7 +2361,13 @@ class BotLauncher(ctk.CTk):
 
         section("Automation")
         toggle_field("Auto-Trade — Orders automatisch platzieren", "auto_trade")
-        toggle_field("Echtzeit-Daten für Paper-Account (live_market_data)", "live_market_data")
+
+        section("IB Flex Web Service  (Trade-Historie)")
+        toggle_field("Flex Reconcile aktivieren", "flex_enabled")
+        field("Flex Token",    "flex_token",    width=320,
+              tip="clientam.com → Einstellungen → Flex Web Service → Token generieren")
+        field("Flex Query-ID", "flex_query_id", width=160,
+              tip="Aus clientam.com — Query muss Trades (OPT, Puts) enthalten")
 
         # ── Buttons ───────────────────────────────────────────────────────────
         btn_row = ctk.CTkFrame(scroll, fg_color="transparent")
@@ -1768,8 +2398,7 @@ class BotLauncher(ctk.CTk):
         self._save_lbl.grid(row=self._row, column=0, columnspan=3,
                             sticky="w", padx=6)
 
-        # Initialen Zustand (gesperrt) anwenden und Scroll-Events binden
-        self.after(50, self._apply_safe_mode)
+        # Scroll-Events binden (nach Render-Zyklus)
         self.after(100, self._bind_settings_scroll)
 
     def _bind_settings_scroll(self):
@@ -1877,7 +2506,9 @@ class BotLauncher(ctk.CTk):
 
     def _download_update(self, remote: str):
         """Lädt Update-Dateien herunter (Hintergrund-Thread)."""
+        _CORE = {"bot.py", "launcher.py", "version.txt"}
         errors = []
+        core_ok = True
         total = len(UPDATE_FILES)
         for idx, filename in enumerate(UPDATE_FILES):
             prog = idx / total
@@ -1903,12 +2534,18 @@ class BotLauncher(ctk.CTk):
                         pass
             except Exception as e:
                 errors.append(f"{filename}: {e}")
+                if filename in _CORE:
+                    core_ok = False
 
-        if errors:
+        if not core_ok:
             err_msg = errors[0]
             self.after(0, lambda: self._update_bar_set(
                 f"  ❌  Download fehlgeschlagen: {err_msg}", "#f87171"))
             self.after(10000, lambda: self.after(0, self._update_bar_hide))
+            return
+        if errors:
+            # Nebendateien fehlgeschlagen — trotzdem starten (Kerndateien ok)
+            pass
         else:
             self.after(0, lambda: self._update_bar_set(
                 f"  ✅  Update v{remote} installiert — startet neu...",
@@ -1926,14 +2563,14 @@ class BotLauncher(ctk.CTk):
                     self.cfg[key] = int(widget.get().split()[0])
                 else:
                     raw = widget.get().strip()
-                    if key in ("ib_host", "ib_account"):
+                    if key in ("ib_host", "ib_account", "flex_token", "flex_query_id"):
                         self.cfg[key] = raw
                     elif key in ("max_positions", "max_per_sector",
                                  "min_available_funds", "scan_intervall",
-                                 "dte_exit", "min_credit"):
-                        self.cfg[key] = int(raw)
+                                 "dte_exit", "min_credit", "max_daily_loss"):
+                        self.cfg[key] = int(raw) if raw else DEFAULT_CONFIG.get(key, 0)
                     else:
-                        self.cfg[key] = float(raw)
+                        self.cfg[key] = float(raw) if raw else DEFAULT_CONFIG.get(key, 0.0)
             save_config(self.cfg)
             self._save_lbl.configure(text="✅  Einstellungen gespeichert!", text_color="#4ade80")
             self.after(3000, lambda: self._save_lbl.configure(text=""))
@@ -1961,16 +2598,14 @@ class BotLauncher(ctk.CTk):
             self._safe_mode_lbl.configure(
                 text="🔓  Einstellungen bearbeitbar",
                 text_color=C["green"])
-        # Scroll-Bindings nach Zustandswechsel erneuern
-        self.after(50, self._bind_settings_scroll)
 
     def _reset_to_defaults(self):
         """Füllt alle Einstellungsfelder mit Standardwerten (ohne Speichern)."""
         _port_options = [
-            "7497  (TWS Paper Trading)",
             "7496  (TWS Live Trading)",
-            "4002  (IB Gateway Paper)",
+            "7497  (TWS Paper Trading)",
             "4001  (IB Gateway Live)",
+            "4002  (IB Gateway Paper)",
         ]
         for key, widget in self._fields.items():
             val = DEFAULT_CONFIG.get(key)
@@ -1994,7 +2629,7 @@ class BotLauncher(ctk.CTk):
     def _check_tws(self) -> bool:
         """Prüft ob TWS / IB Gateway auf dem konfigurierten Port erreichbar ist."""
         host = self.cfg.get("ib_host", "127.0.0.1")
-        port = int(self.cfg.get("ib_port", 7497))
+        port = int(self.cfg.get("ib_port", 7496))
         try:
             with socket.create_connection((host, port), timeout=2):
                 return True
@@ -2009,7 +2644,7 @@ class BotLauncher(ctk.CTk):
                 "⚠  Bitte zuerst die Account-Nummer in den Einstellungen eintragen!\n"
                 "   (Tab 'Einstellungen' → Account-Nummer → Speichern)\n\n")
             return
-        port = self.cfg.get("ib_port", 7497)
+        port = self.cfg.get("ib_port", 7496)
         host = self.cfg.get("ib_host", "127.0.0.1")
         if not self._check_tws():
             self._log_append(
@@ -2057,6 +2692,7 @@ class BotLauncher(ctk.CTk):
     def _stop_bot(self):
         if not self._running or self._stop_event is None:
             return
+        self._intentional_stop = True
         self._log_append(f"[{datetime.now():%H:%M:%S}]  Stoppe Bot...\n")
         self._stop_event.set()
 
@@ -2081,12 +2717,12 @@ class BotLauncher(ctk.CTk):
         if any(k in tl for k in ("verbunden", "connected", "ib-verbindung hergestellt")):
             self._sb_broker_lbl.configure(text="🟢  Broker: Verbunden",
                                            text_color=C["green"])
-            self._card_broker.configure(text="Verbunden", text_color=C["green"])
+            self._set_card('broker', text="Verbunden", text_color=C["green"])
         elif any(k in tl for k in ("getrennt", "disconnect", "timeout auf port",
                                    "connection refused")):
             self._sb_broker_lbl.configure(text="🔴  Broker: Getrennt",
                                            text_color=C["red"])
-            self._card_broker.configure(text="Getrennt", text_color=C["red"])
+            self._set_card('broker', text="Getrennt", text_color=C["red"])
         # Verfügbare Mittel → nur Sidebar-Label (Karten werden aus positions.json befüllt)
         m = re.search(r'Verfügbare Mittel:\s*\$([\d,]+)', text)
         if m:
@@ -2111,18 +2747,42 @@ class BotLauncher(ctk.CTk):
         self.after(1000, self._tick_uptime)
 
     def _on_bot_stopped(self):
-        self._running     = False
-        self._start_time  = None
-        self._stop_event  = None
-        self._bot_thread  = None
-        self._status_dot.configure(text="⏹  BOT GESTOPPT", text_color=C["red"])
+        was_intentional = getattr(self, '_intentional_stop', False)
+        self._intentional_stop = False
+
+        self._running    = False
+        self._start_time = None
+        self._stop_event = None
+        self._bot_thread = None
         self._sb_broker_lbl.configure(text="⚫  Broker: —", text_color=C["muted"])
         self._sb_funds_lbl.configure(text="")
-        self._card_broker.configure(text="—", text_color=C["muted"])
+        self._set_card('broker', text="—", text_color=C["muted"])
         self._uptime_lbl.configure(text="")
         self._start_btn.configure(state="normal")
         self._stop_btn.configure(state="disabled")
-        self._log_append(f"[{datetime.now():%H:%M:%S}]  Bot gestoppt.\n")
+
+        if was_intentional:
+            self._status_dot.configure(text="⏹  BOT GESTOPPT", text_color=C["red"])
+            self._log_append(f"[{datetime.now():%H:%M:%S}]  Bot gestoppt.\n")
+        else:
+            self._status_dot.configure(text="⚠️  BOT ABGESTÜRZT", text_color=C["amber"])
+            self._log_append(
+                f"[{datetime.now():%H:%M:%S}]  ⚠️  Bot unerwartet beendet — "
+                f"automatischer Neustart in 30 Sekunden...\n")
+            self._auto_restart_countdown(30)
+
+    def _auto_restart_countdown(self, secs: int):
+        if not hasattr(self, '_intentional_stop') or getattr(self, '_intentional_stop', False):
+            return  # Benutzer hat manuell gestoppt — kein Neustart
+        if self._running:
+            return  # Wurde bereits neu gestartet
+        if secs <= 0:
+            self._log_append(f"[{datetime.now():%H:%M:%S}]  🔄  Automatischer Neustart...\n")
+            self._start_bot()
+            return
+        self._status_dot.configure(
+            text=f"🔄  NEUSTART in {secs}s", text_color=C["amber"])
+        self.after(1000, lambda: self._auto_restart_countdown(secs - 1))
 
     # Log-Zeile analysieren und passende Farbe wählen
     _LOG_TAGS = [
@@ -2137,6 +2797,7 @@ class BotLauncher(ctk.CTk):
     def _log_append(self, text: str):
         self._log.configure(state="normal")
         tb = self._log._textbox
+        start_idx = tb.index("end-1c")
         tag = None
         for keywords, t in self._LOG_TAGS:
             if any(kw in text for kw in keywords):
@@ -2146,7 +2807,18 @@ class BotLauncher(ctk.CTk):
             tb.insert("end", text, tag)
         else:
             tb.insert("end", text)
-        self._log.see("end")
+
+        # Log-Suche: neue Zeile gegen aktiven Filter prüfen (Puffer bleibt vollständig)
+        q = self._log_search_query
+        matches = (not q) or (q in text.lower())
+        if q and not matches:
+            tb.tag_add("hidden", start_idx, tb.index("end-1c"))
+        elif q and matches:
+            self._log_search_hits += 1
+            self._log_search_count_lbl.configure(text=f"{self._log_search_hits} Treffer")
+
+        if self._auto_scroll and matches:
+            tb.see("end")
         self._log.configure(state="disabled")
         self._log_lines += text.count("\n")
         if self._log_lines > 0:
@@ -2157,7 +2829,37 @@ class BotLauncher(ctk.CTk):
         self._log.delete("1.0", "end")
         self._log.configure(state="disabled")
         self._log_lines = 0
+        self._log_search_hits = 0
         self._log_count_lbl.configure(text="")
+        if self._log_search_query:
+            self._log_search_count_lbl.configure(text="0 Treffer")
+
+    def _apply_log_filter(self):
+        """Filtert die komplette Log-Anzeige neu (wird beim Tippen aufgerufen)."""
+        tb = self._log._textbox
+        q = self._log_search_var.get().strip().lower()
+        self._log_search_query = q
+        self._log.configure(state="normal")
+        tb.tag_remove("hidden", "1.0", "end")
+        hits = 0
+        if q:
+            last_line = int(tb.index("end-1c").split(".")[0])
+            for i in range(1, last_line + 1):
+                line_text = tb.get(f"{i}.0", f"{i}.end").lower()
+                if q in line_text:
+                    hits += 1
+                else:
+                    tb.tag_add("hidden", f"{i}.0", f"{i + 1}.0")
+        self._log.configure(state="disabled")
+        self._log_search_hits = hits
+        self._log_search_count_lbl.configure(text=f"{hits} Treffer" if q else "")
+        if not q:
+            tb.see("end")
+
+    def _clear_log_search(self):
+        self._log_search_var.set("")
+        self._apply_log_filter()
+        self._log._textbox.see("end")
 
     def _restart_app(self):
         """Startet die App neu — lädt dabei ggf. die neue launcher.py."""
@@ -2227,12 +2929,13 @@ class BotLauncher(ctk.CTk):
 
         # ── Parameter-Spalten ─────────────────────────────────────────────────
         BT_DEFS = [
-            ("Take Profit %",    "take_profit",    "take_profit_pct",  0.70),
-            ("DTE-Exit (Tage)",  "dte_exit",       "dte_exit",         0),
-            ("Min IV (HV×1.3)", "min_vola",        "min_vola",         0.28),
-            ("Min Credit $",     "min_credit_abs", "min_credit_abs",   80),
-            ("Stop Loss Mult",   "stop_loss_mult", "stop_loss_mult",   2.0),
-            ("Min Risk/Reward",  "min_risk_reward","min_risk_reward",  0.22),
+            ("Take Profit %",    "take_profit",      "take_profit_pct",  0.70),
+            ("DTE-Exit (Tage)",  "dte_exit",         "dte_exit",         0),
+            ("Min IV (HV×1.3)", "min_vola",          "min_vola",         0.28),
+            ("Min Credit $",     "min_credit_abs",   "min_credit_abs",   80),
+            ("Stop Loss Mult",   "stop_loss_mult",   "stop_loss_mult",   2.0),
+            ("Min Risk/Reward",  "min_risk_reward",  "min_risk_reward",  0.22),
+            ("Min Score",        "entry_threshold",  "entry_threshold",  0.60),
         ]
         self._bt_vals_a = {
             bt_key: self.cfg.get(cfg_key, default)
@@ -2391,6 +3094,7 @@ class BotLauncher(ctk.CTk):
                 bt.MIN_CREDIT_ABS  = float(params["min_credit_abs"])
                 bt.STOP_LOSS_MULT  = float(params["stop_loss_mult"])
                 bt.MIN_RISK_REWARD = float(params["min_risk_reward"])
+                bt.ENTRY_THRESHOLD = float(params["entry_threshold"])
                 tp     = float(params["take_profit"])
                 dte_on = int(float(params["dte_exit"])) > 0
                 trades, daily_pnl = BotLauncher._bt_run_scenario(
@@ -2627,8 +3331,18 @@ class BotLauncher(ctk.CTk):
             from fpdf import FPDF
         except ImportError:
             self._bt_status_lbl.configure(
-                text="fpdf2 fehlt: pip install fpdf2", text_color=C["amber"])
-            return
+                text="fpdf2 wird installiert...", text_color=C["amber"])
+            self.update_idletasks()
+            try:
+                import subprocess as _pip
+                _pip.run([sys.executable, "-m", "pip", "install", "fpdf2"],
+                         check=True, capture_output=True)
+                from fpdf import FPDF
+                self._bt_status_lbl.configure(text="fpdf2 installiert ✓", text_color=C["green"])
+            except Exception as _ie:
+                self._bt_status_lbl.configure(
+                    text=f"fpdf2 Install fehlgeschlagen: {_ie}", text_color=C["red"])
+                return
         import tempfile, subprocess as _sp
 
         m_a, m_b = results[0]["m"], results[1]["m"]
@@ -2671,6 +3385,7 @@ class BotLauncher(ctk.CTk):
             ("Min Credit $",    "min_credit_abs"),
             ("Stop Loss Mult",  "stop_loss_mult"),
             ("Min Risk/Reward", "min_risk_reward"),
+            ("Min Score",       "entry_threshold"),
         ]
         for i, (label, key) in enumerate(param_keys):
             r, g, b = (243, 248, 255) if i % 2 == 0 else (255, 255, 255)
@@ -2841,6 +3556,135 @@ class BotLauncher(ctk.CTk):
         self._an_output.configure(state="disabled")
         self._an_output_text = None
 
+        # ── Gate-Funnel Sektion ───────────────────────────────────────────────
+        ctk.CTkLabel(sc, text="  🔻 Gate-Funnel Auswertung", anchor="w",
+                     font=ctk.CTkFont(size=13, weight="bold"),
+                     text_color=C["accent"]).pack(fill="x", padx=12, pady=(18, 2))
+
+        funnel_fi = ctk.CTkFrame(sc, fg_color=C["surface2"], corner_radius=8)
+        funnel_fi.pack(fill="x", padx=12)
+        ctk.CTkLabel(funnel_fi, text="Datei:", font=ctk.CTkFont(size=12),
+                     text_color=C["muted"]).pack(side="left", padx=(12, 6), pady=8)
+        _fpath = os.path.join(_BASE, "funnel_log.jsonl")
+        ctk.CTkLabel(funnel_fi, text=_fpath,
+                     font=ctk.CTkFont(family="Courier", size=11),
+                     text_color=C["text"]).pack(side="left")
+        self._funnel_count_lbl = ctk.CTkLabel(funnel_fi, text="",
+                                              font=ctk.CTkFont(size=11),
+                                              text_color=C["muted"])
+        self._funnel_count_lbl.pack(side="right", padx=12)
+        try:
+            with open(_fpath) as _ff:
+                self._funnel_count_lbl.configure(text=f"{sum(1 for _ in _ff)} Scans")
+        except Exception:
+            self._funnel_count_lbl.configure(text="(noch keine Daten)")
+
+        funnel_ctrl = ctk.CTkFrame(sc, fg_color="transparent")
+        funnel_ctrl.pack(fill="x", padx=12, pady=(8, 0))
+        self._funnel_btn = ctk.CTkButton(
+            funnel_ctrl, text="▶  Funnel auswerten", width=170, height=36,
+            fg_color=C["accent"], hover_color="#009e78", text_color="#000000",
+            font=ctk.CTkFont(size=13, weight="bold"),
+            command=self._funnel_run)
+        self._funnel_btn.pack(side="left", padx=(0, 12))
+        self._funnel_status_lbl = ctk.CTkLabel(
+            funnel_ctrl, text="Bereit — Klick zum Start.",
+            font=ctk.CTkFont(size=11), text_color=C["muted"])
+        self._funnel_status_lbl.pack(side="left")
+
+        ctk.CTkLabel(sc, text="  Funnel-Ausgabe", anchor="w",
+                     font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=C["muted"]).pack(fill="x", padx=12, pady=(12, 2))
+        self._funnel_output = ctk.CTkTextbox(
+            sc, height=280,
+            font=ctk.CTkFont(family="Courier", size=10),
+            fg_color=C["bg"], text_color=C["text"],
+            border_color=C["border"], border_width=1)
+        self._funnel_output.pack(fill="both", expand=True, padx=12, pady=(0, 16))
+        self._funnel_output.configure(state="disabled")
+
+    def _funnel_run(self):
+        self._funnel_btn.configure(state="disabled", text="⏳  Läuft...")
+        self._funnel_status_lbl.configure(text="Auswertung läuft...", text_color=C["muted"])
+        threading.Thread(target=self._funnel_run_thread, daemon=True).start()
+
+    def _funnel_run_thread(self):
+        try:
+            import json as _j, collections
+            fpath = os.path.join(_BASE, "funnel_log.jsonl")
+            if not os.path.exists(fpath):
+                self.after(0, lambda: self._funnel_show("Keine Daten — funnel_log.jsonl nicht gefunden.\nBot muss mindestens einen Scan-Zyklus gelaufen sein."))
+                return
+            lines = []
+            with open(fpath, encoding="utf-8") as _ff:
+                for _l in _ff:
+                    _l = _l.strip()
+                    if _l:
+                        try: lines.append(_j.loads(_l))
+                        except Exception: pass
+            if not lines:
+                self.after(0, lambda: self._funnel_show("Keine auswertbaren Einträge."))
+                return
+
+            total_scans   = len(lines)
+            total_qual    = sum(l.get("qualified", 0) for l in lines)
+            gate_totals   = collections.Counter()
+            for l in lines:
+                for g, n in l.get("gates", {}).items():
+                    gate_totals[g] += n
+
+            _LABELS = {
+                "keine_daten":    "Keine Preisdaten",
+                "kein_iv":        "Kein IV",
+                "iv_floor":       "IV ≤ Floor / Rank",
+                "earnings_hard":  "Earnings-HardBlock",
+                "keine_strikes":  "Keine IB Strike-Map",
+                "dte":            "Kein DTE im Fenster",
+                "kein_otm_strike":"Kein OTM-Strike",
+                "nicht_verbunden":"IB nicht verbunden",
+                "kein_short":     "Short-Put nicht qualifizierbar",
+                "kein_bid_ask":   "Kein Bid/Ask von IB",
+                "liquidity":      "Bid/Ask-Spread zu weit",
+                "kein_live_bid":  "Kein Live-Bid",
+                "kein_live_data": "Keine Live-Daten",
+                "prob_otm":       "P(Win) außerhalb Korridor",
+                "prob_max_loss":  "P(MaxVerlust) zu hoch",
+                "ev_ratio":       "EV-Ratio zu niedrig",
+                "bs_schatzung":   "BS-Schätzung (kein echtes Bid)",
+                "credit_hard":    "Credit < Minimum (Hard-Gate)",
+                "score":          "Score < Schwelle (kein TRADE)",
+            }
+            first = lines[0].get("ts", "?")
+            last  = lines[-1].get("ts", "?")
+            avg_q = total_qual / total_scans if total_scans else 0
+
+            out = []
+            out.append("🔻 GATE-FUNNEL AUSWERTUNG")
+            out.append("─" * 64)
+            out.append(f"Zeitraum :  {first}  →  {last}")
+            out.append(f"Scans    :  {total_scans}")
+            out.append(f"Signale  :  {total_qual} qualifiziert  (Ø {avg_q:.2f} / Scan)")
+            out.append("")
+            out.append(f"  {'Gate':<40} {'Gesamt':>7}  {'Ø/Scan':>7}  Balken")
+            out.append("  " + "─" * 60)
+            for gate, total in gate_totals.most_common():
+                label = _LABELS.get(gate, gate)
+                avg   = total / total_scans
+                bar   = "█" * min(20, round(avg * 2))
+                out.append(f"  {label:<40} {total:>7}  {avg:>7.1f}  {bar}")
+            self.after(0, lambda o="\n".join(out): self._funnel_show(o))
+        except Exception:
+            import traceback
+            self.after(0, lambda e=traceback.format_exc(): self._funnel_show(f"❌ Fehler:\n{e}"))
+
+    def _funnel_show(self, text):
+        self._funnel_output.configure(state="normal")
+        self._funnel_output.delete("1.0", "end")
+        self._funnel_output.insert("1.0", text)
+        self._funnel_output.configure(state="disabled")
+        self._funnel_btn.configure(state="normal", text="▶  Funnel auswerten")
+        self._funnel_status_lbl.configure(text="✅ Fertig!", text_color=C["green"])
+
     def _an_start_run(self):
         self._an_run_btn.configure(state="disabled", text="⏳  Läuft...")
         self._an_export_btn.configure(state="disabled")
@@ -2860,13 +3704,21 @@ class BotLauncher(ctk.CTk):
                     break
             if not an_path:
                 raise FileNotFoundError("shadow_analyze.py nicht gefunden")
-            result = subprocess.run(
-                [sys.executable, an_path],
-                capture_output=True, text=True, timeout=60,
-                cwd=os.path.dirname(an_path))
-            out = result.stdout
-            if result.returncode != 0 and result.stderr:
-                out += f"\n\n⚠️  STDERR:\n{result.stderr}"
+            import io, importlib.util
+            from contextlib import redirect_stdout
+            buf = io.StringIO()
+            old_argv = sys.argv[:]
+            sys.argv = [an_path]
+            try:
+                with redirect_stdout(buf):
+                    spec = importlib.util.spec_from_file_location("shadow_analyze", an_path)
+                    mod  = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+            except SystemExit:
+                pass
+            finally:
+                sys.argv = old_argv
+            out = buf.getvalue() or "(keine Ausgabe)"
             self.after(0, lambda o=out: self._an_show_output(o))
         except Exception:
             import traceback
@@ -2896,8 +3748,18 @@ class BotLauncher(ctk.CTk):
             from fpdf import FPDF
         except ImportError:
             self._an_status_lbl.configure(
-                text="fpdf2 fehlt: pip install fpdf2", text_color=C["amber"])
-            return
+                text="fpdf2 wird installiert...", text_color=C["amber"])
+            self.update_idletasks()
+            try:
+                import subprocess as _pip
+                _pip.run([sys.executable, "-m", "pip", "install", "fpdf2"],
+                         check=True, capture_output=True)
+                from fpdf import FPDF
+                self._an_status_lbl.configure(text="fpdf2 installiert ✓", text_color=C["green"])
+            except Exception as _ie:
+                self._an_status_lbl.configure(
+                    text=f"fpdf2 Install fehlgeschlagen: {_ie}", text_color=C["red"])
+                return
         import tempfile, subprocess as _sp
 
         pdf = FPDF()
