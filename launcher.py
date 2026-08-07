@@ -92,6 +92,59 @@ UPDATE_FILES = ["bot.py", "launcher.py", "backtest.py", "shadow_analyze.py",
 
 # Changelog — pro Version eine Liste mit Änderungen (wird im Update-Dialog angezeigt)
 CHANGELOG: dict[str, list[str]] = {
+    "4.2.14": [
+        "🐛  IB-Event-Handler (orderStatusEvent) wurde bei jedem Reconnect erneut per '+=' registriert statt ersetzt — nach N Reconnects feuerte der Fill-Handler N+1 mal, eine Wurzel doppelter History-Einträge. Neue zentrale _bind_ib_handlers() entfernt vor dem Binden erst alle alten Registrierungen.",
+        "🐛  Der 24/7-Verbindungswächter synchronisierte nach einem Reconnect nur offene Orders, startete aber die Kurs-Streams (reqMktData) nicht neu — der Bot lief zwar wieder verbunden, bekam aber keine Kurse mehr und fror bis zum nächsten manuellen Neustart ein. Wächter ruft jetzt nach erfolgreichem Reconnect start_background_streaming() auf, wie es der Hauptzyklus bereits tat.",
+    ],
+    "4.2.13": [
+        "🐛  Doppelter History-Eintrag bei Mehrfach-Fill-Events behoben: IBKR feuert orderStatusEvent teils mehrfach für denselben Fill — ein bereits als 'done' markierter Trade durchlief dadurch erneut die Exit-Zweige und wurde ein zweites Mal in die Trade-Historie geschrieben (Ursache des CMG-Duplikats vom 30.07., P&L doppelt gezählt)",
+    ],
+    "4.2.12": [
+        "🐛  Zombie-Verbindung behoben: ib.isConnected() meldet nach einem Gateway-Restart oder Netzwerk-Abriss ohne sauberes FIN weiterhin True, obwohl IB keine Anfrage mehr beantwortet — Reconnect und Wächter prüften bisher nur dieses lokale Flag und taten nichts. Nur ein Bot-Neustart half.",
+        "✨  Neue aktive Lebendprüfung (_ib_alive): fragt bei jedem Reconnect-Versuch und alle 30s im Wächter per reqCurrentTimeAsync (8s Timeout) wirklich bei IB nach. Bleibt die Antwort aus, wird der Socket hart getrennt (_force_disconnect) und sauber neu aufgebaut.",
+    ],
+    "4.2.11": [
+        "🐛  Exit-Fill wird jetzt strukturell erkannt (BUY auf der BAG-Combo) statt nur über gespeicherte TP/SL-Order-IDs — ein Exit mit veralteten IDs (nach Neustart, Breakeven-Cancel+Neu) fiel sonst in den Entry-Zweig, überschrieb entry_per_share mit dem Exit-Preis und tauchte nicht in der Trade-Historie auf",
+        "🐛  TP/SL-Nachziehen auf den echten Fill-Preis wird jetzt bis zu 3× im 20s-Abstand wiederholt, wenn die Bracket-Kinder kurz nach der Platzierung noch nicht sichtbar sind — bleibt es erfolglos, meldet sich der Bot jetzt LAUT statt stillschweigend nichts zu tun",
+    ],
+    "4.2.10": [
+        "🐛  Broker-Reconcile führt den Kontraktsaldo jetzt PRO STRIKE statt über beide Legs summiert — eine frische Eröffnung (Short+Long) wurde sonst fälschlich als 'flat' erkannt und mit dem Eröffnungs-Credit als Phantom-Trade verbucht (z.B. PYPL +76 bei offener Position)",
+        "🛡️  Schützt zusätzlich vor halben Roundtrips: liegt nur eine Seite im 7-Tage-Lookback (Entry älter), gilt der Strike als einseitig und wird übersprungen",
+        "🛡️  trade_history.json wird bei einem Lesefehler (z.B. nach Hand-Edit) nie mehr überschrieben — Reconcile bricht sauber ab und meldet sich im Log statt die Datei leer neu zu schreiben",
+    ],
+    "4.2.9": [
+        "🐛  Orphan-BAG-Storno gibt nach 3 erfolglosen Versuchen auf statt endlos im Minutentakt zu retryen (fremde clientId-Session lässt IB cancelOrder stillschweigend ins Leere laufen) — meldet sich einmal klar und schweigt danach",
+    ],
+    "4.2.8": [
+        "🐛  Breakeven-Cancel+Neu räumt jetzt ALLE alten Combo-Orders eines Spread-Paars symbol-/conid-basiert weg — auch Duplikate aus früheren clientId-Sessions (Ursache des FTNT-Doppelbrackets)",
+        "✨  Neuer 24/7 Verbindungs-Wächter prüft alle 30s die IB-Verbindung, unabhängig vom Scan-Zyklus",
+        "✨  Täglicher Gateway-Auto-Restart wird an einer konfigurierbaren Uhrzeit erkannt und ruhig behandelt (kein Fehler-Log, automatischer Reconnect + State-Resync)",
+        "⚙️  Gateway Auto-Restart-Zeit + Kulanzfenster jetzt in den Einstellungen editierbar",
+    ],
+    "4.2.7": [
+        "🐛  Long-Strike wird jetzt wie der Short mit bis zu 4 Kandidaten gegen IB qualifiziert — nicht gelistete Strikes scheitern nicht mehr erst in place_order (z.B. AMZN 200P)",
+        "✅  Nicht qualifizierbare Long-Strikes verwerfen das Signal sauber im Funnel statt als roter Abbruch",
+        "⚡  Ask-Abfrage nutzt den bereits qualifizierten Long-Kontrakt wieder — eine IB-Anfrage weniger pro Signal",
+    ],
+    "4.2.6": [
+        "🐛  Feste clientId (ib_client_id) statt zufällig — Modify-Rechte für eigene Orders bleiben über Neustarts hinweg erhalten",
+        "🐛  Breakeven erkennt fremde clientId-Session (Error 103) und weicht auf Cancel+Neu-OCA aus statt zu scheitern",
+    ],
+    "4.2.5": [
+        "✨  TP/SL werden nach dem Entry-Fill auf den echten avgFillPrice nachgezogen",
+        "🐛  Bracket zielte bei Abweichung vom Ziel-Limit auf falschen %-Wert (z.B. TP fix statt +50%)",
+    ],
+    "4.2.4": [
+        "🐛  Trades-Tab: Absturz bei Flex-Reconcile-Trades behoben (entry/exit_per_share war null)",
+        "✅  Zeigt „–“ statt Crash wenn Einzelbein-Preise unbekannt sind (nur Netto-P&L von IB Flex)",
+    ],
+    "4.2.3": [
+        "🐛  Spread-Bewertung nutzt jetzt Bid/Ask-Mitte statt Short-Ask minus Long-Bid",
+        "🐛  Worst-Case-Bewertung meldete P&L bei weiten Quotes fälschlich stark negativ — Breakeven zündete nie",
+        "✅  Breakeven-Check rekonstruiert Spread-Wert aus IB-Portfolio-P&L wenn keine Live-Quote verfügbar ist",
+        "✨  Diagnose-Log bei fehlgeschlagener Contract-Qualifizierung (welches Bein, Expiry-Check)",
+        "✨  Log-Suche im Dashboard: Live-Filter, Treffer-Zähler, ✕/Escape zum Zurücksetzen",
+    ],
     "4.2.2": [
         "🐛  ComboLeg-Regression behoben: alle 4 Bags zurück auf BUY short / SELL long (Fable-5-Fix)",
         "🐛  Haupt-Entry, Post-Fill-OCA und Close-Pfad standen auf falscher SELL/BUY-Orientierung",
@@ -477,6 +530,8 @@ DEFAULT_CONFIG = {
     "min_available_funds": 2000,
     "max_daily_loss":      500,
     "entry_threshold":     0.60,
+    "gateway_restart_time":       "11:45",
+    "gateway_restart_window_min": 5,
 }
 
 def load_config() -> dict:
@@ -1958,8 +2013,10 @@ class BotLauncher(ctk.CTk):
         trades = self._filter_trades_by_period(all_trades)
 
         # Stats aktualisieren
-        total_pnl = sum(t.get("pnl", 0) for t in trades)
-        wins = sum(1 for t in trades if t.get("pnl", 0) > 0)
+        # (t.get(key, default) greift nur wenn der Key fehlt — "entry_unknown"-Trades
+        # aus bot.py speichern 'pnl' explizit als None, daher zusätzlich "or 0")
+        total_pnl = sum(t.get("pnl", 0) or 0 for t in trades)
+        wins = sum(1 for t in trades if (t.get("pnl", 0) or 0) > 0)
         win_rate = (wins / len(trades) * 100) if trades else 0
         avg_pnl = (total_pnl / len(trades)) if trades else 0
         pnl_col = "#4ade80" if total_pnl >= 0 else "#ef4444"
@@ -2018,7 +2075,7 @@ class BotLauncher(ctk.CTk):
                          anchor="w").pack(side="left", padx=3, pady=5)
 
         for t in reversed(trades):
-            pnl = t.get("pnl", 0)
+            pnl = t.get("pnl", 0) or 0
             row_col = "#0d2b1a" if pnl > 0 else ("#2b0d0d" if pnl < 0 else C["surface2"])
             row = ctk.CTkFrame(self._history_scroll, fg_color=row_col, corner_radius=5)
             row.pack(fill="x", padx=4, pady=2)
@@ -2029,16 +2086,18 @@ class BotLauncher(ctk.CTk):
             _ttyp = "Bull Put" if _tss > _tls else ("Bear Put" if _tls > _tss else "Put Spread")
             lbl(row, _ttyp, 75, "#a78bfa")
             lbl(row, t.get("expiry", "–"), 90)
-            lbl(row, f"${t.get('short_strike', 0):.0f}", 65)
-            lbl(row, f"${t.get('long_strike', 0):.0f}", 65)
-            lbl(row, f"${t.get('entry_per_share', 0):.2f}", 70, "#4ade80")
-            lbl(row, f"${t.get('exit_per_share', 0):.2f}", 70, "#f87171")
+            lbl(row, f"${_tss:.0f}", 65)
+            lbl(row, f"${_tls:.0f}", 65)
+            _ep = t.get('entry_per_share')
+            _xp = t.get('exit_per_share')
+            lbl(row, f"${_ep:.2f}" if _ep is not None else "–", 70, "#4ade80")
+            lbl(row, f"${_xp:.2f}" if _xp is not None else "–", 70, "#f87171")
             pnl_str = f"{'+'if pnl>=0 else ''}${pnl:,.0f}"
             lbl(row, pnl_str, 75, "#4ade80" if pnl >= 0 else "#ef4444")
             status       = t.get("status", "–")
             close_reason = t.get("close_reason", "")
-            entry_h      = t.get("entry_per_share", 0)
-            pnl_h        = t.get("pnl", 0)
+            entry_h      = t.get("entry_per_share") or 0
+            pnl_h        = t.get("pnl", 0) or 0
             pnl_pct_h    = round(pnl_h / (entry_h * 100) * 100) if entry_h > 0 else 0
             pct_sign     = "+" if pnl_pct_h >= 0 else ""
             if status == "expired_otm":
@@ -2369,6 +2428,13 @@ class BotLauncher(ctk.CTk):
         field("Flex Query-ID", "flex_query_id", width=160,
               tip="Aus clientam.com — Query muss Trades (OPT, Puts) enthalten")
 
+        section("Verbindungs-Wächter & Gateway-Neustart")
+        field("Gateway Auto-Restart-Zeit", "gateway_restart_time", width=100,
+              tip="HH:MM, z.B. 11:45 — leer = aus. In diesem Fenster erwartet der Bot den "
+                  "täglichen Gateway-Neustart und loggt den kurzen Abriss nicht als Fehler.")
+        field("Restart-Kulanzfenster (Min)", "gateway_restart_window_min", width=80,
+              tip="Default 5 — wie lange ab der Restart-Zeit kein Fehler geloggt wird")
+
         # ── Buttons ───────────────────────────────────────────────────────────
         btn_row = ctk.CTkFrame(scroll, fg_color="transparent")
         btn_row.grid(row=self._row, column=0, columnspan=3,
@@ -2563,11 +2629,23 @@ class BotLauncher(ctk.CTk):
                     self.cfg[key] = int(widget.get().split()[0])
                 else:
                     raw = widget.get().strip()
-                    if key in ("ib_host", "ib_account", "flex_token", "flex_query_id"):
+                    if key == "gateway_restart_time":
+                        if raw:
+                            parts = raw.split(":")
+                            if len(parts) != 2 or not all(p.isdigit() for p in parts):
+                                raise ValueError("Gateway Auto-Restart-Zeit muss HH:MM sein (z.B. 11:45) oder leer")
+                            h, m = int(parts[0]), int(parts[1])
+                            if not (0 <= h <= 23 and 0 <= m <= 59):
+                                raise ValueError("Gateway Auto-Restart-Zeit muss zwischen 00:00 und 23:59 liegen")
+                            self.cfg[key] = f"{h:02d}:{m:02d}"
+                        else:
+                            self.cfg[key] = ""
+                    elif key in ("ib_host", "ib_account", "flex_token", "flex_query_id"):
                         self.cfg[key] = raw
                     elif key in ("max_positions", "max_per_sector",
                                  "min_available_funds", "scan_intervall",
-                                 "dte_exit", "min_credit", "max_daily_loss"):
+                                 "dte_exit", "min_credit", "max_daily_loss",
+                                 "gateway_restart_window_min"):
                         self.cfg[key] = int(raw) if raw else DEFAULT_CONFIG.get(key, 0)
                     else:
                         self.cfg[key] = float(raw) if raw else DEFAULT_CONFIG.get(key, 0.0)

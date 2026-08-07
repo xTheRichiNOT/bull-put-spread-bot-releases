@@ -87,6 +87,11 @@ _cfg_defaults = {
     "flex_token":       "",         # Flex Web Service Token (aus clientam.com)
     "flex_query_id":    "1546424",  # Flex Query ID
     "flex_refresh_sec": 600,        # Wie oft im Hauptloop nachfragen (Sekunden)
+    # ── Verbindungs-Wächter & täglicher Gateway-Restart ───────────────────────
+    "conn_watchdog_enabled": True,  # True = prüft rund um die Uhr alle 30s die IB-Verbindung
+    "conn_watchdog_interval": 30,   # Prüfintervall des Wächters (Sekunden)
+    "gateway_restart_time": "11:45",# Tägliche Auto-Restart-Zeit des IB Gateway (lokale Zeit, "HH:MM"); "" = aus
+    "gateway_restart_window_min": 5,# Kulanz-Fenster ab Restart-Zeit (Minuten): kein Fehler-Log, Reconnect erwartet
 }
 if os.path.exists(_cfg_path):
     try:
@@ -502,6 +507,8 @@ _iv_memory: dict = {}
 # 461/463=ungültige Order-Attribute, 478=Combo-Leg-Fehler
 _order_error_codes: dict = {}
 _ghost_strikes:     dict = {}   # Symbol → aufeinanderfolgende Leer-Treffer im Ghost-Check
+_orphan_cancel_try: dict = {}   # OrderId → Anzahl erfolgloser Storno-Versuche
+_uncancellable:     set  = set()  # OrderIds, die IB nicht storniert (fremde clientId-Session)
 _FATAL_ORDER_ERRORS = {201, 110, 203, 461, 463, 478}
 
 def _fatal_err_of(trade, order_id):
@@ -808,10 +815,15 @@ async def reconcile_with_broker(ib, lookback_days: int = 7):
                 continue
             exp = (c.lastTradeDateOrContractMonth or '')[:8]
             key = (c.symbol, exp)
-            g = groups.setdefault(key, {'cash': 0.0, 'qty': 0, 'strikes': set(), 'last': ''})
+            g = groups.setdefault(key, {'cash': 0.0, 'qty_by_strike': {}, 'strikes': set(), 'last': ''})
             # SLD = verkauft → Geld rein (+), Kontraktsaldo runter (-)
             g['cash'] += (price * shares * 100) * (1 if ex.side == 'SLD' else -1)
-            g['qty']  += shares * (-1 if ex.side == 'SLD' else 1)
+            # Saldo PRO STRIKE führen: über beide Legs summiert wäre eine frische
+            # ERÖFFNUNG (1 verkauft + 1 gekauft) fälschlich "flat" und würde als
+            # abgeschlossener Trade mit dem Eröffnungs-Credit als P&L verbucht
+            # (Ursache der Phantom-Einträge wie PYPL +76 bei offener Position).
+            _q = g['qty_by_strike'].get(c.strike, 0)
+            g['qty_by_strike'][c.strike] = _q + shares * (-1 if ex.side == 'SLD' else 1)
             g['strikes'].add(c.strike)
             _t = str(ex.time or '')
             if _t > g['last']:
@@ -822,8 +834,13 @@ async def reconcile_with_broker(ib, lookback_days: int = 7):
             try:
                 with open(_HISTORY_FILE) as _hf:
                     history = json.load(_hf)
-            except Exception:
-                history = []
+            except Exception as _je:
+                # NIEMALS eine unlesbare History überschreiben: ein Syntaxfehler (z.B.
+                # nach Hand-Edit) würde sonst als "leer" gelesen und die Datei am Ende
+                # nur mit den Reconcile-Funden neu geschrieben — alle Einträge weg.
+                log(f"  ⚠️  Broker-Reconcile übersprungen: trade_history.json nicht lesbar "
+                    f"({_je}) — Datei bleibt unangetastet, bitte JSON-Syntax prüfen")
+                return
 
         def _norm_exp(v):
             return str(v or '').replace('-', '')[:8]
@@ -832,8 +849,11 @@ async def reconcile_with_broker(ib, lookback_days: int = 7):
         added = 0
         corrected = 0
         for (sym, exp), g in groups.items():
-            if abs(g['qty']) > 0:
-                continue   # noch offen → nicht abgleichen
+            # Geschlossen = JEDER Strike einzeln glatt (Kauf- und Verkaufsmenge gleich).
+            # Zusätzlich halbe Roundtrips schützen: liegt nur eine Seite im Lookback-
+            # Fenster (Entry älter als 7 Tage), ist der Strike nicht glatt → skip.
+            if any(abs(q) > 0 for q in g['qty_by_strike'].values()):
+                continue   # mindestens ein Leg offen/einseitig → nicht abgleichen
             net_pnl = round(g['cash'], 2)
             exp_fmt = f"{exp[:4]}-{exp[4:6]}-{exp[6:8]}" if len(exp) == 8 else exp
             strikes = sorted(g['strikes'])
@@ -1058,6 +1078,48 @@ def _save_state():
     except Exception:
         pass
 
+async def _cancel_stale_spread_orders(ib, symbol, info, keep_ids=()):
+    """Storniert ALLE offenen BAG/Combo-Orders eines Symbols für dieses Spread-Paar,
+    außer den in keep_ids genannten (frisch gesetzte Kinder). Anders als
+    _cancel_order_by_id arbeitet dies symbol-/strike-basiert statt per bekannter ID —
+    erwischt so auch Duplikate aus früheren clientId-Sessions (Ursache des FTNT-
+    Doppelbrackets: der Breakeven-Cancel+Neu ließ das Altpaar stehen, weil dessen IDs
+    nicht mehr im State standen)."""
+    keep = {int(k) for k in keep_ids if k}
+    _pair_conids = {int(info.get('short_conid', 0) or 0),
+                    int(info.get('long_conid', 0) or 0)} - {0}
+    cancelled = 0
+    try:
+        await ib.reqAllOpenOrdersAsync()
+        await asyncio.sleep(0.4)
+        for t in list(ib.openTrades()):
+            c = t.contract
+            if c.symbol != symbol or c.secType != 'BAG':
+                continue
+            oid = t.order.orderId
+            if oid in keep:
+                continue
+            # Leg-Match über die Contract-IDs des Paars (aus dem State): trifft nur
+            # DIESES Spread-Paar, nicht zufällig einen anderen offenen Spread desselben
+            # Symbols. Fehlen die Conids im State, wird auf Symbol-Ebene bereinigt.
+            legs = getattr(c, 'comboLegs', None) or []
+            leg_conids = {int(lg.conId) for lg in legs}
+            if _pair_conids and leg_conids and not (_pair_conids & leg_conids):
+                continue   # anderes Strike-Paar → nicht anfassen
+            _st = (t.orderStatus.status or '')
+            if _st in ('Cancelled', 'ApiCancelled', 'Filled', 'Inactive'):
+                continue
+            try:
+                _expected_cancels.add(oid)
+                ib.cancelOrder(t.order)
+                cancelled += 1
+                log(f"  🗑  [{symbol}] Alt-Order #{oid} ({_st}) storniert — Duplikat-Bereinigung")
+            except Exception:
+                pass
+    except Exception as e:
+        log(f"  ⚠️  [{symbol}] Duplikat-Bereinigung fehlgeschlagen: {e}")
+    return cancelled
+
 def _cancel_order_by_id(ib, order_id: int, symbol: str, label: str):
     """Storniert eine offene IBKR-Order anhand ihrer ID."""
     if not order_id:
@@ -1127,6 +1189,70 @@ async def _place_paper_oca(ib, sym):
     except Exception as _e:
         import traceback as _tb
         log(f"  ❌ [{sym}] OCA-Fallback post-fill fehlgeschlagen: {_e}\n{_tb.format_exc()}")
+
+
+async def _adjust_tp_sl_after_fill(ib, sym, old_tp, old_sl, new_tp, new_sl, attempt: int = 1):
+    """Zieht die Broker-seitigen TP/SL-Bracket-Kinder auf den ECHTEN avgFillPrice nach.
+
+    tp_close/sl_close wurden vor dem Fill aus dem Ziel-Limit berechnet. Füllt der
+    Entry abweichend davon (z.B. besserer Credit durch Quote-Drift zwischen Order-
+    Aufgabe und Fill), zielt der bereits platzierte Bracket sonst auf den falschen
+    %-Wert (TP fix bei z.B. $0.94 obwohl der reale Entry höher lag → real +62%
+    statt der beabsichtigten +50%). Modify statt Cancel/Replace — gleiche orderId,
+    kein Risiko einer Lücke ohne aktiven Schutz.
+
+    Sind die Bracket-Kinder noch nicht in ib.openTrades() sichtbar (z.B. serverseitig
+    noch PreSubmitted, kurz nach Platzierung), wird bis zu 3× im 20s-Abstand nachgefasst.
+    Bleibt es erfolglos, wird das LAUT gemeldet — sonst driften State-Ziele (tp_price/
+    sl_price) und die echten IB-Orders auseinander, der Software-Monitor (monitor_exits)
+    feuert dann zuerst und schließt teurer über den Markt statt zum Limit."""
+    info = _bot_trades.get(sym)
+    if not info or info.get('status') != 'open':
+        return
+    tp_oid = info.get('tp_order_id', 0)
+    sl_oid = info.get('sl_order_id', 0)
+    if not (tp_oid and sl_oid):
+        return
+    try:
+        await ib.reqAllOpenOrdersAsync()
+        await asyncio.sleep(0.5)
+        _tp_done = _sl_done = False
+        for t in ib.openTrades():
+            if t.order.orderId == tp_oid and (t.order.orderType or '').startswith('LMT'):
+                t.order.lmtPrice = new_tp
+                if _ibq is not None:
+                    asyncio.ensure_future(_ibq.place(ib, t.contract, t.order))
+                else:
+                    ib.placeOrder(t.contract, t.order)
+                _tp_done = True
+            elif t.order.orderId == sl_oid and (t.order.orderType or '').startswith('STP'):
+                t.order.auxPrice = new_sl
+                if _ibq is not None:
+                    asyncio.ensure_future(_ibq.place(ib, t.contract, t.order))
+                else:
+                    ib.placeOrder(t.contract, t.order)
+                _sl_done = True
+        if _tp_done or _sl_done:
+            _save_state()
+            log(f"  🎯 [{sym}] TP/SL auf echten Fill nachgezogen: "
+                f"TP ${old_tp:.2f}→${new_tp:.2f}  SL ${old_sl:.2f}→${new_sl:.2f}"
+                f"{'' if _tp_done else '  (TP-Order nicht gefunden)'}"
+                f"{'' if _sl_done else '  (SL-Order nicht gefunden)'}")
+        else:
+            _MAX_TRY = 3
+            if attempt < _MAX_TRY:
+                log(f"  ⏳ [{sym}] TP/SL-Nachziehen: Bracket-Kinder noch nicht erreichbar "
+                    f"(Versuch {attempt}/{_MAX_TRY}) — neuer Versuch in 20s")
+                await asyncio.sleep(20)
+                await _adjust_tp_sl_after_fill(ib, sym, old_tp, old_sl, new_tp, new_sl, attempt + 1)
+            else:
+                log(f"  ⚠️  [{sym}] TP/SL konnten NICHT auf Fill nachgezogen werden "
+                    f"(TP ${old_tp:.2f}→${new_tp:.2f} / SL ${old_sl:.2f}→${new_sl:.2f}) — "
+                    f"State-Ziele sind aktualisiert, IB-Orders bleiben auf altem Limit-Preis. "
+                    f"Software-Monitor greift dann zuerst (Markt-Exit statt Limit-Fill = mehr "
+                    f"Slippage). IB-Orders ggf. manuell im Portal anpassen.")
+    except Exception as e:
+        log(f"  ⚠️  [{sym}] TP/SL-Nachziehen nach Fill fehlgeschlagen: {e}")
 
 
 def _on_order_status(trade):
@@ -1215,6 +1341,11 @@ def _on_order_status(trade):
                 log(f"  🚫 [{sym}] Order #{order_id} abgelehnt — {_MAX_ENTRY_RETRIES} Versuche erschöpft, gecancelt")
         _save_state()
     elif status == 'Filled':
+        # IBKR feuert orderStatusEvent MEHRFACH für denselben Fill. Ohne diesen Schutz
+        # durchläuft der zweite Event erneut die Exit-Zweige und schreibt einen zweiten
+        # History-Eintrag (Ursache des CMG-Duplikats vom 30.07.: +$60 doppelt gezählt).
+        if _bot_trades[sym].get('status') == 'done':
+            return
         filled_qty = trade.orderStatus.filled or 0
         total_qty  = trade.order.totalQuantity or 1
         if 0 < filled_qty < total_qty:
@@ -1243,13 +1374,46 @@ def _on_order_status(trade):
             _bot_trades[sym]['status'] = 'done'
             _append_history(sym, _bot_trades[sym], exit_per_share=exit_fill)
             log(f"  🛑 [{sym}] SL AUSGEFÜHRT (IB-Bracket) @ ${exit_fill:.2f}/Share — Position geschlossen!")
+        elif getattr(trade.order, 'action', '') == 'BUY' and trade.contract.secType == 'BAG':
+            # Struktureller Exit-Erkenner (ID-unabhängig): Der Entry ist IMMER ein SELL
+            # auf der Combo, jeder Close ein BUY. Damit wird ein Exit auch erkannt, wenn
+            # die gespeicherten TP/SL-Order-IDs veraltet sind (Neustart, Breakeven-
+            # Cancel+Neu, Reanchor). Ohne diesen Zweig fiel so ein Fill in den else-Block
+            # und wurde als ENTRY verbucht: Status zurück auf 'open', entry_per_share mit
+            # dem EXIT-Preis überschrieben — und kein History-Eintrag.
+            exit_fill = abs(trade.orderStatus.avgFillPrice or 0)
+            _otype    = (trade.order.orderType or '').upper()
+            _lbl      = 'SL' if _otype.startswith('STP') else 'TP/EXIT'
+            for _sib in (_tp_oid, _sl_oid):
+                if _sib and _sib != order_id:
+                    _expected_cancels.add(_sib)   # OCA-Geschwister → kein Retry auslösen
+            _bot_trades[sym]['status'] = 'done'
+            _bot_trades[sym].setdefault('close_reason', 'sl' if _otype.startswith('STP') else 'tp')
+            _append_history(sym, _bot_trades[sym], exit_per_share=exit_fill)
+            log(f"  💰 [{sym}] {_lbl} AUSGEFÜHRT (Order #{order_id}) @ ${exit_fill:.2f}/Share — "
+                f"Position geschlossen, in History verbucht")
         else:
             _bot_trades[sym]['status']        = 'open'
             _bot_trades[sym]['fill_confirmed'] = True   # Entry gefüllt — Fill-Timeout deaktiviert
             fill = trade.orderStatus.avgFillPrice
             if fill and fill > 0:
-                _bot_trades[sym]['entry_per_share'] = abs(fill)
-                log(f"  💰 [{sym}] TRADE AUSGEFÜHRT @ ${abs(fill):.2f}/Share — Viel Erfolg!")
+                _real_fill = abs(fill)
+                _bot_trades[sym]['entry_per_share'] = _real_fill
+                log(f"  💰 [{sym}] TRADE AUSGEFÜHRT @ ${_real_fill:.2f}/Share — Viel Erfolg!")
+                # TP/SL wurden vor dem Fill aus dem Ziel-Limit berechnet — bei Abweichung
+                # zum echten Fill (z.B. besserer Credit durch Quote-Drift) auf den realen
+                # Preis nachziehen, sonst zielt der Bracket auf den falschen %-Wert.
+                _old_tp = _bot_trades[sym].get('tp_price', 0) or 0
+                _old_sl = _bot_trades[sym].get('sl_price', 0) or 0
+                _new_tp = max(round(_real_fill * (1 - TAKE_PROFIT_PCT), 2), 0.01)
+                _new_sl = round(_real_fill * STOP_LOSS_MULT, 2)
+                _bot_trades[sym]['tp_price'] = _new_tp
+                _bot_trades[sym]['sl_price'] = _new_sl
+                if _ib_ref is not None and _bot_trades[sym].get('tp_order_id') \
+                        and _bot_trades[sym].get('sl_order_id') \
+                        and (abs(_new_tp - _old_tp) >= 0.01 or abs(_new_sl - _old_sl) >= 0.01):
+                    asyncio.ensure_future(_adjust_tp_sl_after_fill(
+                        _ib_ref, sym, _old_tp, _old_sl, _new_tp, _new_sl))
             else:
                 _saved_ep = _bot_trades[sym].get('entry_per_share', 0) or 0
                 log(f"  ✅ [{sym}] Entry bestätigt (avgFillPrice=0 — Limit ${_saved_ep:.2f}/Share als Entry-Credit)")
@@ -2155,20 +2319,41 @@ async def build_bull_put_spread(symbol, preis, iv, ib=None, news_hit: bool = Fal
         valid_long  = [s for s in ib_strikes if s < short_strike]
         spread_max  = max(SPREAD_MIN, round(preis * SPREAD_MAX_PCT / 5) * 5)
         breite_ziel = max(SPREAD_MIN, min(math.ceil((praemie * 4) / 5) * 5, spread_max))
+        # Long-Strike wie beim Short IB-QUALIFIZIEREN (bis zu 4 Kandidaten):
+        # Die Strike-Map ist die Union über alle Expiries, und die Standard-Rundung
+        # kann vom Raster springen — ein nicht gelisteter Long-Strike lief bisher
+        # ungeprüft bis place_order und scheiterte erst dort an der Qualifizierung
+        # (z.B. "Long 200.0P @ Expiry nicht auflösbar"). Jetzt wird er hier geprüft
+        # und das Signal notfalls verworfen, bevor es als TRADE aufläuft.
+        long_strike = None
+        _l_con_net  = None
         if valid_long:
             long_target = short_strike - breite_ziel
-            snapped_l   = min(valid_long, key=lambda s: abs(s - long_target))
-            long_strike = _round_to_standard_strike(snapped_l, preis)
-        else:
-            long_strike = short_strike - SPREAD_MIN
+            for _try_long in sorted(valid_long, key=lambda s: abs(s - long_target))[:4]:
+                _cand_l = _round_to_standard_strike(_try_long, preis)
+                if _cand_l >= short_strike:
+                    _cand_l = _try_long   # Rundung übers Short gesprungen → rohen Map-Strike nehmen
+                try:
+                    _con_l = Option(symbol, expiry_ib_str, _cand_l, 'P', 'SMART')
+                    await ib.qualifyContractsAsync(_con_l)
+                    if _con_l.conId > 0:
+                        long_strike = _cand_l
+                        _l_con_net  = _con_l
+                        break
+                except Exception:
+                    continue
+        if long_strike is None:
+            log(f"   [{symbol}] ✗ Long-Put nicht qualifizierbar (kein gelisteter Strike nahe "
+                f"{short_strike - breite_ziel:g} @ {expiry_ib_str}) — überspringe")
+            _f('kein_long')
+            return None
         breite = short_strike - long_strike
 
         # ── Long-Put Ask holen → echter Netto-Credit (Short-Bid minus Long-Ask) ──
+        # Kontrakt wurde oben bereits qualifiziert (_l_con_net) — keine Doppel-Anfrage.
         _long_ask_net = 0.0
         try:
-            _l_con_net = Option(symbol, expiry_ib_str, long_strike, 'P', 'SMART')
-            await ib.qualifyContractsAsync(_l_con_net)
-            if _l_con_net.conId > 0:
+            if _l_con_net is not None and _l_con_net.conId > 0:
                 async with _sem_ib_mktdata:
                     _t_long = ib.reqMktData(_l_con_net, '', False, False)
                     await _wait_tickers([_t_long], timeout=5.0)
@@ -2875,15 +3060,26 @@ async def monitor_exits(ib=None):
                 else:
                     info['at_breakeven'] = True
                     be_close = round(entry * 1.02, 2)  # entry + 2% Puffer für Slippage
+                    info['sl_price'] = be_close        # Software-SL & Neustarts nutzen ab jetzt BE-Level
                     sl_order_id = info.get('sl_order_id', 0)
                     sl_modified = False
 
-                    # Primär: bestehende SL-Order auf Breakeven modifizieren (kein Cancel nötig)
+                    # Primär: bestehende SL-Order auf Breakeven modifizieren (kein Cancel nötig).
+                    # ACHTUNG: IB erlaubt Modify NUR aus derselben clientId-Session, die die
+                    # Order platziert hat — aus fremder Session kommt Error 103 'Duplicate
+                    # order id'. Fremde Session erkennen → stattdessen Cancel+Neu.
+                    _own_cid = getattr(getattr(ib, 'client', None), 'clientId', None) if ib is not None else None
                     if sl_order_id and ib is not None:
                         await ib.reqAllOpenOrdersAsync()
                         await asyncio.sleep(0.5)
                         for t in ib.openTrades():
                             if t.order.orderId == sl_order_id:
+                                _oc = getattr(t.order, 'clientId', None)
+                                if _oc is not None and _own_cid is not None and _oc != _own_cid:
+                                    log(f"  ↪️  [{symbol}] SL #{sl_order_id} stammt aus Session "
+                                        f"clientId={_oc} (aktuell {_own_cid}) — Modify unmöglich "
+                                        f"→ ersetze per Cancel+Neu")
+                                    break
                                 if (t.order.orderType or '').startswith('STP'):
                                     t.order.auxPrice = be_close   # Stop-Trigger verschieben
                                 else:
@@ -2897,14 +3093,27 @@ async def monitor_exits(ib=None):
                                     f"(Modify #{sl_order_id}, {t.order.orderType}) | P&L: +${pnl_dollar:.0f}")
                                 break
 
-                    if not sl_modified:
-                        # SL bereits weg → neue Closing-Bag-Order würde Error 201 riskieren
-                        # (TP-Leg BUY long_put ↔ neues SELL long_put = gegenläufig auf selben Contract)
-                        # Sicher: TP und SL stornieren, Position läuft bis Verfall oder 21-DTE-Exit
-                        _cancel_order_by_id(ib, info.get('tp_order_id', 0), symbol, 'TP')
-                        _cancel_order_by_id(ib, info.get('sl_order_id', 0), symbol, 'SL')
-                        log(f"  🔒 [{symbol}] Breakeven: TP/SL storniert — "
-                            f"keine neue Order (läuft bis Verfall/DTE-Exit) | P&L: +${pnl_dollar:.0f}")
+                    if not sl_modified and ib is not None:
+                        # Cancel+Neu: ALLE alten Combos dieses Paars stornieren (auch aus
+                        # früheren clientId-Sessions, symbol-/conid-basiert) und ein frisches
+                        # OCA-Paar in DIESER Session setzen. Verhindert Doppelbrackets wie den
+                        # FTNT-Stau (altes 25.6.-Paar blieb neben dem BE-Paar liegen).
+                        await _cancel_stale_spread_orders(ib, symbol, info)
+                        info['tp_order_id'] = 0
+                        info['sl_order_id'] = 0
+                        await asyncio.sleep(1.0)   # IB Zeit geben, die Cancels zu verarbeiten
+                        await _place_paper_oca(ib, symbol)
+                        if info.get('sl_order_id', 0):
+                            # Sicherheitsnetz: erneut alles außer dem frisch gesetzten Paar räumen
+                            await _cancel_stale_spread_orders(
+                                ib, symbol, info,
+                                keep_ids=(info.get('tp_order_id', 0), info.get('sl_order_id', 0)))
+                            log(f"  🔒 [{symbol}] Breakeven-SL @ ${be_close:.2f} als neues OCA-Paar "
+                                f"(TP #{info.get('tp_order_id', 0)} / SL #{info.get('sl_order_id', 0)}) "
+                                f"| P&L: +${pnl_dollar:.0f}")
+                        else:
+                            log(f"  ⚠️  [{symbol}] Breakeven: neues OCA-Paar fehlgeschlagen — "
+                                f"Software-SL (monitor_exits) übernimmt @ ${be_close:.2f}")
 
                     _save_state()
 
@@ -3460,6 +3669,89 @@ def _print_shadow_summary(days: int = 30) -> None:
         log(f"  ⚠️  Shadow-Analytics fehlgeschlagen: {e}")
 
 
+def _in_gateway_restart_window() -> bool:
+    """True, wenn wir im konfigurierten täglichen Gateway-Restart-Fenster liegen.
+    In diesem Fenster ist ein kurzer Verbindungsabriss erwartet (kein Fehler-Log)."""
+    _t = str(_cfg.get('gateway_restart_time', '') or '').strip()
+    if not _t:
+        return False
+    try:
+        _h, _m = (int(x) for x in _t.split(':'))
+        now = datetime.now()
+        start = now.replace(hour=_h, minute=_m, second=0, microsecond=0)
+        win   = max(1, int(_cfg.get('gateway_restart_window_min', 5)))
+        return start <= now <= (start + timedelta(minutes=win))
+    except Exception:
+        return False
+
+
+async def _connection_watchdog(ib, stop_event=None) -> None:
+    """Rund-um-die-Uhr-Wächter: prüft unabhängig vom Scan-Zyklus alle N Sekunden die
+    IB-Verbindung und stößt bei Abriss sofort den Reconnect an. Deckt damit den
+    täglichen Gateway-Restart (z.B. 11:45, außerhalb der Handelszeiten) ab, den der
+    zyklusgebundene Check sonst erst zum nächsten NYSE-Open bemerken würde — plus
+    jeden anderen Abriss (Netzwerk, IB-Wartung)."""
+    if not _cfg.get('conn_watchdog_enabled', True):
+        return
+    interval = max(10, int(_cfg.get('conn_watchdog_interval', 30)))
+    _host = _cfg.get('ib_host', '127.0.0.1')
+    _port = int(_cfg.get('ib_port', 7496))
+    await asyncio.sleep(60)  # Startup-Phase abwarten (Erst-Connect in run_bot)
+    _was_down = False
+    while not (stop_event and stop_event.is_set()):
+        try:
+            await asyncio.sleep(interval)
+            if ib is None:
+                continue
+            if await _ib_alive(ib):
+                if _was_down:
+                    _was_down = False   # Erholung wurde bereits vom Reconnect geloggt
+                continue
+            # Ab hier: IB antwortet nicht. Sieht der Socket trotzdem "verbunden" aus,
+            # ist es eine Zombie-Verbindung → hart trennen, sonst greift kein Reconnect.
+            if ib.isConnected():
+                log("  🔌 [Wächter] Socket offen, aber IB antwortet nicht "
+                    "(Zombie-Verbindung) — trenne hart und baue neu auf")
+                _force_disconnect(ib)
+                await asyncio.sleep(1.0)
+            # Verbindung ist weg
+            _restart_win = _in_gateway_restart_window()
+            if not _was_down:
+                if _restart_win:
+                    log(f"  🌙 [Wächter] IB getrennt im Gateway-Restart-Fenster "
+                        f"({_cfg.get('gateway_restart_time')}) — erwartet, reconnecte ...")
+                else:
+                    log("  🛰️  [Wächter] IB-Verbindung weg (außerhalb Handelszeiten?) — reconnecte ...")
+                _was_down = True
+            # Im Restart-Fenster dem Gateway kurz Zeit geben, selbst hochzukommen
+            if _restart_win:
+                await asyncio.sleep(min(90, interval * 3))
+            ok = await _reconnect_ib(ib, _host, _port, stop_event)
+            if ok:
+                try:
+                    _bind_ib_handlers(ib)
+                    await ib.reqAllOpenOrdersAsync()
+                    await asyncio.sleep(1.0)
+                    # Marktdaten-Streams sterben mit der Verbindung. Ohne Neustart läuft
+                    # der Bot zwar wieder verbunden weiter, bekommt aber KEINE Kurse mehr
+                    # → Positionen/Zahlen bleiben eingefroren und nur ein Bot-Neustart half.
+                    try:
+                        await start_background_streaming(WATCHLIST, ib)
+                        log("  ✅ [Wächter] Verbindung wiederhergestellt, State synchronisiert "
+                            "& Kurs-Streams neu gestartet")
+                    except Exception as _se:
+                        log(f"  ⚠️  [Wächter] Verbindung zurück, aber Streams-Neustart "
+                            f"fehlgeschlagen: {_se}")
+                except Exception:
+                    pass
+                _was_down = False
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            # Wächter darf nie sterben
+            await asyncio.sleep(interval)
+
+
 async def _reconciliation_loop(ib, stop_event=None) -> None:
     """Background-Reconciliation: prüft alle 60s auf Orphan-BAG-Orders und Ghost-Positionen.
 
@@ -3487,16 +3779,30 @@ async def _reconciliation_loop(ib, stop_event=None) -> None:
                 if t.contract.secType == 'BAG'
                 and t.contract.symbol not in _recon_protected_syms
                 and (t.order.orderId or 0) not in _recon_protected_oids
+                and (t.order.orderId or 0) not in _uncancellable
             ]
             if orphan_bags:
                 log(f"  🔄 [RECON] {len(orphan_bags)} Orphan-BAG(s) entdeckt — stornieren ...")
                 for _ot in orphan_bags:
                     _oid = _ot.order.orderId or 0
                     if _oid > 0:
+                        # Storno-Versuche zählen: IB ignoriert cancelOrder für Orders aus
+                        # FREMDER clientId-Session stillschweigend — ohne Zähler versucht der
+                        # Loop das im Minutentakt endlos und flutet das Log.
+                        _tries = _orphan_cancel_try.get(_oid, 0) + 1
+                        _orphan_cancel_try[_oid] = _tries
+                        if _tries > 3:
+                            _uncancellable.add(_oid)
+                            _orphan_cancel_try.pop(_oid, None)
+                            log(f"     ⛔ #{_oid} ({_ot.contract.symbol}) lässt sich nicht stornieren "
+                                f"(vermutlich fremde clientId-Session) — bitte EINMAL manuell im "
+                                f"IB-Portal stornieren. Wird nicht erneut versucht.")
+                            continue
                         _expected_cancels.add(_oid)
                         try:
                             await _ib_cancel_paced(ib, _oid)
-                            log(f"     → #{_oid} ({_ot.contract.symbol} {_ot.orderStatus.status}) storniert")
+                            log(f"     → #{_oid} ({_ot.contract.symbol} {_ot.orderStatus.status}) "
+                                f"Storno gesendet (Versuch {_tries}/3)")
                         except Exception as _ce:
                             log(f"     ⚠️  #{_oid}: {_ce}")
 
@@ -3531,6 +3837,46 @@ async def _reconciliation_loop(ib, stop_event=None) -> None:
             log(f"  ⚠️  [RECON] Fehler: {_re}")
 
 
+async def _ib_alive(ib, timeout: float = 8.0) -> bool:
+    """Aktive Lebendprüfung der IB-Verbindung.
+
+    ib.isConnected() meldet NUR den lokalen Socket-Zustand. Nach einem Gateway-
+    Restart (oder Netzwerk-Abriss ohne sauberes FIN) bleibt der Socket halboffen und
+    liefert weiterhin True, während in Wahrheit keine einzige Anfrage mehr beantwortet
+    wird — eine 'Zombie-Verbindung'. Nur ein echter Request mit Timeout deckt das auf."""
+    if ib is None or not ib.isConnected():
+        return False
+    try:
+        await asyncio.wait_for(ib.reqCurrentTimeAsync(), timeout=timeout)
+        return True
+    except Exception:
+        return False
+
+
+def _force_disconnect(ib) -> None:
+    """Räumt einen toten/halboffenen Socket hart weg, damit connectAsync wirklich neu
+    aufbauen kann. Ohne das bleibt isConnected() True und jeder Reconnect ist ein No-Op."""
+    try:
+        ib.disconnect()
+    except Exception:
+        pass
+
+
+def _bind_ib_handlers(ib) -> None:
+    """Registriert die IB-Event-Handler EINMALIG.
+
+    ib_insync-Events sind Listen: jedes '+=' hängt eine WEITERE Kopie an. Da bei jedem
+    Reconnect neu registriert wurde, feuerte der Fill-Handler nach N Reconnects N+1 mal
+    — eine Wurzel doppelter History-Einträge. Erst '-=' entfernen, dann einmal binden."""
+    for _ev, _fn in ((ib.orderStatusEvent, _on_order_status),):
+        try:
+            while _fn in _ev:
+                _ev -= _fn
+        except Exception:
+            pass
+        _ev += _fn
+
+
 async def _reconnect_ib(ib: 'IB', host: str, port: int,
                          stop_event: 'threading.Event | None' = None) -> bool:
     """Versucht die IB-Verbindung nach Trennung wiederherzustellen (exp. Backoff)."""
@@ -3542,8 +3888,15 @@ async def _reconnect_ib(ib: 'IB', host: str, port: int,
         await asyncio.sleep(wait_sec)
         try:
             if ib.isConnected():
-                return True
-            client_id = random.randint(10, 999)
+                if await _ib_alive(ib):
+                    return True
+                # Zombie: Socket sieht offen aus, IB antwortet aber nicht. Ohne hartes
+                # Trennen würde die Zeile darüber sofort True liefern und der Reconnect
+                # wäre wirkungslos — genau deshalb half bisher nur ein Bot-Neustart.
+                log("  🔌 Verbindung wirkt offen, antwortet aber nicht — trenne Socket hart")
+                _force_disconnect(ib)
+                await asyncio.sleep(1.0)
+            client_id = int(_cfg.get('ib_client_id', 7))   # feste ID — Modify-Rechte über Neustarts hinweg
             await asyncio.wait_for(ib.connectAsync(host, port, clientId=client_id), timeout=30)
             if ib.isConnected():
                 log(f"  ✅ IB-Reconnect erfolgreich (Versuch {attempt})")
@@ -3567,7 +3920,10 @@ async def run_bot(stop_event: threading.Event = None):
     log("  ✅ IBOrderQueue gestartet (alle Order-Mutations laufen durch serielle Pipeline)")
 
     try:
-        client_id = random.randint(10, 999)
+        # Feste clientId (config: ib_client_id): IB erlaubt Order-MODIFY nur aus derselben
+        # clientId-Session, die die Order platziert hat. Zufällige IDs machten nach jedem
+        # Neustart alle eigenen Alt-Orders unmodifizierbar (Error 103 'Duplicate order id').
+        client_id = int(_cfg.get('ib_client_id', 7))
         await ib.connectAsync(
             _cfg.get('ib_host', '127.0.0.1'),
             int(_cfg.get('ib_port', 7496)),
@@ -3620,7 +3976,7 @@ async def run_bot(stop_event: threading.Event = None):
             _h.addFilter(_ib_filter)
 
         # Event-Handler: gecancelte Orders in Echtzeit tracken
-        ib.orderStatusEvent += _on_order_status
+        _bind_ib_handlers(ib)
 
         # Event-Handler: Disconnect protokollieren
         def _on_ib_disconnected():
@@ -3870,6 +4226,11 @@ async def run_bot(stop_event: threading.Event = None):
         # Background-Reconciliation starten
         asyncio.ensure_future(_reconciliation_loop(ib, stop_event))
         log("  ✅ Reconciliation-Loop gestartet (alle 60s: Orphan-BAGs + Ghost-Positionen)")
+        if _cfg.get('conn_watchdog_enabled', True):
+            asyncio.ensure_future(_connection_watchdog(ib, stop_event))
+            _grt = _cfg.get('gateway_restart_time', '') or '—'
+            log(f"  ✅ Verbindungs-Wächter gestartet (24/7, alle "
+                f"{int(_cfg.get('conn_watchdog_interval', 30))}s | Gateway-Restart-Fenster: {_grt})")
         log("")
     except TimeoutError:
         port = _cfg.get('ib_port', 7496)
@@ -3912,12 +4273,16 @@ async def run_bot(stop_event: threading.Event = None):
 
             # ── Verbindungscheck / Auto-Reconnect ────────────────────────────
             if ib and not ib.isConnected():
-                log("  ⚠️  IB nicht verbunden — Auto-Reconnect ...")
+                if _in_gateway_restart_window():
+                    log(f"  🌙 IB getrennt im Gateway-Restart-Fenster "
+                        f"({_cfg.get('gateway_restart_time')}) — erwartet, reconnecte ...")
+                else:
+                    log("  ⚠️  IB nicht verbunden — Auto-Reconnect ...")
                 _host = _cfg.get('ib_host', '127.0.0.1')
                 _port = int(_cfg.get('ib_port', 7496))
                 reconnected = await _reconnect_ib(ib, _host, _port, stop_event)
                 if reconnected:
-                    ib.orderStatusEvent += _on_order_status
+                    _bind_ib_handlers(ib)
                     await ib.reqAllOpenOrdersAsync()
                     await asyncio.sleep(1.0)
                     log("  ✅ IB-State nach Reconnect synchronisiert")
@@ -4120,6 +4485,7 @@ async def run_bot(stop_event: threading.Event = None):
                 ('kein_otm_strike','Kein OTM-Strike'),
                 ('nicht_verbunden','IB nicht verbunden'),
                 ('kein_short',     'Short-Put nicht qualifizierbar'),
+                ('kein_long',      'Long-Put nicht qualifizierbar'),
                 ('kein_bid_ask',   'Kein Bid/Ask von IB'),
                 ('liquidity',      'Bid/Ask-Spread zu weit'),
                 ('kein_live_bid',  'Kein Live-Bid'),
